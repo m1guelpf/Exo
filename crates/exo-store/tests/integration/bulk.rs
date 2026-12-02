@@ -230,23 +230,33 @@ async fn undoing_a_bulk_action_leaves_what_already_had_it() {
     // Done reaches back past what the store has, so most of these threads aren't stored. Gmail's
     // `-in:inbox` leaves out the trashed rows that Done also shows, so a bulk action can't reach
     // them.
-    let stored: BTreeSet<String> = harness
-        .ids(&ListId::Done)
-        .await
-        .intersection(&everything)
-        .cloned()
+    let rows = harness.all(&ListId::Done).await;
+    let stored: BTreeSet<String> = rows
+        .iter()
+        .map(|thread| thread.id.as_str().to_owned())
+        .filter(|thread| everything.contains(thread))
         .collect();
     assert!(stored.len() < everything.len());
-    // Threads Gmail's query finds that the store has outside Done (drafts, sent-only mail)
-    // aren't rows of Done, so they're left alone.
+    // Threads Gmail's query finds that the store has outside Done (drafts, inbox threads with a
+    // message out of the inbox) aren't rows of Done, so they're left alone. Done only shows down
+    // to how far the backfill reached, which moves with today's date, so a stored thread with
+    // mail older than its oldest row may be a row of Done the list doesn't show yet: only the
+    // ones wholly inside the range Done shows count.
+    let shown_from = rows.iter().map(|thread| thread.date).min().unwrap();
     let mut elsewhere = Vec::new();
     for thread in everything.difference(&stored) {
-        if harness
+        let Some(detail) = harness
             .store
             .thread(&exo_store::ThreadId::new(thread.clone()))
             .await
             .unwrap()
-            .is_some()
+        else {
+            continue;
+        };
+        if detail
+            .messages
+            .iter()
+            .all(|message| message.date >= shown_from)
             && !before.contains(thread)
         {
             elsewhere.push(thread.clone());
