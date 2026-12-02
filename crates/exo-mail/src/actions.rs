@@ -169,11 +169,13 @@ const MAX_HOST: usize = 40;
 /// `name` followed by `host` (`View order · shop.example`). A long name is cut short, and a long
 /// host keeps its end, where the domain that owns it is.
 fn sender_named(name: &str, host: &str) -> String {
+    // One line: a line break would push the host past the palette title's two rows.
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
     let name: String = if name.chars().count() > MAX_NAME {
         let kept: String = name.chars().take(MAX_NAME - 1).collect();
         format!("{}…", kept.trim_end())
     } else {
-        name.to_owned()
+        name
     };
     let count = host.chars().count();
     let host: String = if count > MAX_HOST {
@@ -538,6 +540,10 @@ mod tests {
         assert_eq!(
             sender_named("View order", "shop.example"),
             "View order · shop.example"
+        );
+        assert_eq!(
+            sender_named("View order\nVerify account\r\n\tNow", "evil.example"),
+            "View order Verify account Now · evil.example"
         );
     }
 
