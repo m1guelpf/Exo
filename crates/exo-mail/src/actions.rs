@@ -218,6 +218,9 @@ fn microdata(node: &NodeRef) -> Option<Action> {
 }
 
 /// A supported action with a URL, named after its host when it has no name (`View on Google Docs`).
+/// A name the sender gave is followed by the host (`View order · shop.example`): any sender can
+/// declare an action, and its name shows in Exo's own header, so it mustn't pass for Exo's or
+/// another site's.
 fn metadata_action(
     url: &str,
     text: Option<String>,
@@ -228,10 +231,10 @@ fn metadata_action(
     if url.is_empty() {
         return None;
     }
+    let host = url::Url::parse(url).ok()?.host_str()?.to_owned();
     let text = match text {
-        Some(text) => text,
+        Some(text) => format!("{text} · {}", host.strip_prefix("www.").unwrap_or(&host)),
         None => {
-            let host = url::Url::parse(url).ok()?.host_str()?.to_owned();
             let host = if host == "docs.google.com" {
                 "Google Docs".to_owned()
             } else {
@@ -478,7 +481,7 @@ mod tests {
         assert_eq!(
             actions,
             [Action {
-                text: "View order".into(),
+                text: "View order · shop.example".into(),
                 url: "https://shop.example/orders/42".into(),
                 source: Some(ActionSource::LdJson)
             }]
@@ -501,7 +504,7 @@ mod tests {
         assert_eq!(
             texts(html),
             [(
-                "View Pull Request".to_owned(),
+                "View Pull Request · github.com".to_owned(),
                 "https://github.com/x/pull/1".to_owned()
             )]
         );
