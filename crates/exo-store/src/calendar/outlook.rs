@@ -785,6 +785,14 @@ impl CalendarProvider for OutlookCalendar {
                     if status == RsvpStatus::NeedsAction {
                         return Ok(Some(event_from_graph(found, &self.email, &cats)));
                     }
+                    let organizer = found
+                        .organizer
+                        .as_ref()
+                        .and_then(|r| r.email_address.as_ref())
+                        .and_then(|e| e.address.as_deref());
+                    if !invite.invites_to(organizer, found.subject.as_deref()) {
+                        return Err(Error::InviteMismatch);
+                    }
                     let target_id = found
                         .series_master_id
                         .as_deref()

@@ -426,6 +426,14 @@ impl CalendarProvider for GoogleCalendar {
                 Some(event) if event.status.as_deref() == Some("cancelled") => {
                     return Err(Error::EventCancelled);
                 }
+                Some(event)
+                    if !invite.invites_to(
+                        event.organizer.as_ref().and_then(|p| p.email.as_deref()),
+                        event.summary.as_deref(),
+                    ) =>
+                {
+                    return Err(Error::InviteMismatch);
+                }
                 Some(event) => event,
                 // Calendar won't take an unknown sender's event, which the mail answers.
                 None if links.is_some() => return Err(Error::UnknownSender),

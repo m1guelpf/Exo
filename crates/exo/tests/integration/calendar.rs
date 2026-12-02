@@ -1084,6 +1084,11 @@ fn an_answer_only_the_organizer_may_give_asks_to_mark_the_sender_known() {
             date_time: Some("2026-11-20T17:00:00Z".into()),
             ..Default::default()
         }),
+        // Theo's event, as the invitation says.
+        organizer: Some(gmail::calendar::EventPerson {
+            email: Some("theo@juniperpartners.vc".into()),
+            ..Default::default()
+        }),
         ..Default::default()
     };
     let made = app

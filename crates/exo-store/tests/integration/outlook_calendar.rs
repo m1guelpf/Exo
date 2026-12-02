@@ -1007,6 +1007,7 @@ async fn outlook_rsvp_cancel_with_comment_and_respond_to_invite() {
                     summary: call.summary.clone(),
                     start: call.start.clone(),
                     end: call.end.clone(),
+                    organizer: call.organizer.clone(),
                     ..CalendarEvent::default()
                 },
                 status: RsvpStatus::Accepted,
@@ -1527,6 +1528,7 @@ async fn outlook_delta_scoped_to_window_plain_text_body_invite_fold_and_account_
                     summary: call.summary.clone(),
                     start: call.start.clone(),
                     end: call.end.clone(),
+                    organizer: call.organizer.clone(),
                     ..CalendarEvent::default()
                 },
                 status: RsvpStatus::Accepted,

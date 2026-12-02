@@ -1009,6 +1009,10 @@ async fn an_answer_only_the_organizer_may_give_is_refused_as_such() {
         summary: Some("Review".into()),
         start: Some(friday_at(9)),
         end: Some(friday_at(10)),
+        organizer: Some(exo_store::EventPerson {
+            email: Some(ACCOUNT.into()),
+            ..exo_store::EventPerson::default()
+        }),
         ..Event::default()
     };
     let answer = CalendarChange::RespondToInvite {

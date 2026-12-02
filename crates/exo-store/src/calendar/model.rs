@@ -858,6 +858,24 @@ pub struct CalendarEvent {
 }
 
 impl CalendarEvent {
+    /// Whether the calendar's event with this invitation's UID, organized by `organizer` and
+    /// titled `summary`, is the event this invitation shows. An invitation names its event by
+    /// UID alone, which any sender can copy into a made-up invitation, so an answer goes only to
+    /// an event with the organizer and title the card showed.
+    #[must_use]
+    pub fn invites_to(&self, organizer: Option<&str>, summary: Option<&str>) -> bool {
+        let named = self
+            .organizer
+            .as_ref()
+            .and_then(|person| person.email.as_deref())
+            .map(str::trim);
+        let same_organizer = named
+            .zip(organizer.map(str::trim))
+            .is_some_and(|(named, found)| !named.is_empty() && named.eq_ignore_ascii_case(found));
+        let title = |summary: Option<&str>| summary.map(str::trim).unwrap_or_default().to_owned();
+        same_organizer && title(self.summary.as_deref()) == title(summary)
+    }
+
     /// Whether `me` organizes this event.
     #[must_use]
     pub fn is_me_organizer(&self, me: &str) -> bool {
@@ -1042,6 +1060,30 @@ mod tests {
 
     use super::*;
     use crate::calendar::recurrence::{End, Frequency};
+
+    #[test]
+    fn an_invitation_answers_only_the_event_it_shows() {
+        let invite = CalendarEvent {
+            ical_uid: Some("uid-1".into()),
+            summary: Some("Lunch".into()),
+            organizer: Some(EventPerson {
+                email: Some("Bob@Example.com".into()),
+                ..EventPerson::default()
+            }),
+            ..CalendarEvent::default()
+        };
+        assert!(invite.invites_to(Some("bob@example.com"), Some("Lunch ")));
+        // Another organizer's or another title's event with the same UID.
+        assert!(!invite.invites_to(Some("eve@example.com"), Some("Lunch")));
+        assert!(!invite.invites_to(Some("bob@example.com"), Some("Board meeting")));
+        assert!(!invite.invites_to(None, Some("Lunch")));
+        // An invitation that names no organizer answers nothing.
+        let anonymous = CalendarEvent {
+            organizer: None,
+            ..invite.clone()
+        };
+        assert!(!anonymous.invites_to(Some("bob@example.com"), Some("Lunch")));
+    }
 
     #[test]
     fn account_keys_separate_google_and_microsoft_same_email() {
