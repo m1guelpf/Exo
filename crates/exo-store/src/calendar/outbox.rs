@@ -837,9 +837,10 @@ impl Store {
                 finish(None, &mut guard);
                 return Ok(outcome);
             }
-            Err(error @ (Error::EventCancelled | Error::UnknownSender)) => {
+            Err(error @ (Error::EventCancelled | Error::UnknownSender | Error::InviteMismatch)) => {
                 log::warn!("giving up an answer to an invite: {error}");
-                let refusal = if matches!(error, Error::EventCancelled) {
+                // A mismatch reads as the event having changed since the invitation.
+                let refusal = if matches!(error, Error::EventCancelled | Error::InviteMismatch) {
                     Refusal::Gone
                 } else {
                     Refusal::UnknownSender

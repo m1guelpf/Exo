@@ -161,6 +161,32 @@ fn ld_json(node: &NodeRef) -> Option<Action> {
     )
 }
 
+/// The most characters of a sender's own name for an action that show, and of its host. Together
+/// they fit the palette's title and the header's status line, so the host is never cut off.
+const MAX_NAME: usize = 32;
+const MAX_HOST: usize = 40;
+
+/// `name` followed by `host` (`View order · shop.example`). A long name is cut short, and a long
+/// host keeps its end, where the domain that owns it is.
+fn sender_named(name: &str, host: &str) -> String {
+    // One line: a line break would push the host past the palette title's two rows.
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let name: String = if name.chars().count() > MAX_NAME {
+        let kept: String = name.chars().take(MAX_NAME - 1).collect();
+        format!("{}…", kept.trim_end())
+    } else {
+        name
+    };
+    let count = host.chars().count();
+    let host: String = if count > MAX_HOST {
+        let tail: String = host.chars().skip(count - (MAX_HOST - 1)).collect();
+        format!("…{tail}")
+    } else {
+        host.to_owned()
+    };
+    format!("{name} · {host}")
+}
+
 /// Whether a JSON value counts as set. Null, false, zero and the empty string don't.
 fn truthy(value: &serde_json::Value) -> bool {
     match value {
@@ -218,6 +244,9 @@ fn microdata(node: &NodeRef) -> Option<Action> {
 }
 
 /// A supported action with a URL, named after its host when it has no name (`View on Google Docs`).
+/// A name the sender gave is followed by the host (`View order · shop.example`): any sender can
+/// declare an action, and its name shows in Exo's own header, so it mustn't pass for Exo's or
+/// another site's.
 fn metadata_action(
     url: &str,
     text: Option<String>,
@@ -228,10 +257,10 @@ fn metadata_action(
     if url.is_empty() {
         return None;
     }
+    let host = url::Url::parse(url).ok()?.host_str()?.to_owned();
     let text = match text {
-        Some(text) => text,
+        Some(text) => sender_named(&text, host.strip_prefix("www.").unwrap_or(&host)),
         None => {
-            let host = url::Url::parse(url).ok()?.host_str()?.to_owned();
             let host = if host == "docs.google.com" {
                 "Google Docs".to_owned()
             } else {
@@ -478,7 +507,7 @@ mod tests {
         assert_eq!(
             actions,
             [Action {
-                text: "View order".into(),
+                text: "View order · shop.example".into(),
                 url: "https://shop.example/orders/42".into(),
                 source: Some(ActionSource::LdJson)
             }]
@@ -496,12 +525,35 @@ mod tests {
     }
 
     #[test]
+    fn a_long_sender_name_never_hides_the_host() {
+        let name = "Your account will be suspended unless you verify it today";
+        let text = sender_named(name, "accounts.google.com.verify-session-0042.evil.example");
+        assert!(
+            text.ends_with(" · …le.com.verify-session-0042.evil.example"),
+            "{text}"
+        );
+        assert!(
+            text.starts_with("Your account will be suspended…"),
+            "{text}"
+        );
+        assert!(text.chars().count() <= MAX_NAME + MAX_HOST + 3, "{text}");
+        assert_eq!(
+            sender_named("View order", "shop.example"),
+            "View order · shop.example"
+        );
+        assert_eq!(
+            sender_named("View order\nVerify account\r\n\tNow", "evil.example"),
+            "View order Verify account Now · evil.example"
+        );
+    }
+
+    #[test]
     fn reads_microdata_actions_once() {
         let html = r#"<div itemscope itemtype="http://schema.org/EmailMessage"><div itemprop="potentialAction" itemscope itemtype="http://schema.org/ViewAction"><link itemprop="target" href="https://github.com/x/pull/1"><meta itemprop="name" content="VIEW pull request"></div></div>"#;
         assert_eq!(
             texts(html),
             [(
-                "View Pull Request".to_owned(),
+                "View Pull Request · github.com".to_owned(),
                 "https://github.com/x/pull/1".to_owned()
             )]
         );

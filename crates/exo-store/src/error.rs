@@ -47,6 +47,11 @@ pub enum Error {
     /// doesn't know, so it can't be added (`Failed to RSVP due to unknown sender`).
     #[error("the invitation is from a sender Calendar doesn't know")]
     UnknownSender,
+    /// Calendar's event with the invitation's UID has another organizer or title than the
+    /// invitation shows. A UID is all an invitation names its event by, and any sender can copy
+    /// one, so answering would answer an event the card doesn't show.
+    #[error("the invitation doesn't match the calendar's event with its UID")]
+    InviteMismatch,
     /// The local database failed.
     #[error("local database: {0}")]
     Database(#[from] toasty::Error),
