@@ -23,20 +23,21 @@ use super::{
 use crate::account::Loader;
 
 pub(super) enum Job {
-    /// A new thread. With `read_receipts` (`Show all images`), its messages load their read
-    /// receipts when first shown.
+    /// A new thread.
     Thread {
         messages: Vec<MessageDetail>,
         own_domains: Vec<String>,
         loader: Loader,
-        read_receipts: bool,
         options: exo_mail::RenderOptions,
     },
-    /// Lay a body out, loading nothing remote when `block_remote`.
+    /// Lay a body out, loading nothing remote when `block_remote`. With `read_receipts` (`Show
+    /// all images` now, not when the thread opened), a message loads its read receipts when
+    /// first shown.
     Layout {
         id: String,
         look: Look,
         block_remote: bool,
+        read_receipts: bool,
     },
     /// Paint band `band`, `width` CSS px wide (the content's width, capped at the GPU's texture
     /// limit).
@@ -243,9 +244,7 @@ pub(super) struct Worker {
     renders: HashMap<String, Render>,
     views: HashMap<String, View>,
     fetch: Option<Arc<dyn exo_mail::Fetch>>,
-    /// The thread's messages load their read receipts when first shown.
-    read_receipts: bool,
-    /// The messages that have loaded them since the thread was opened.
+    /// The messages that have loaded their read receipts since the thread was opened.
     receipts_loaded: HashSet<String>,
     /// The view holding the text selection.
     selected: Option<String>,
@@ -265,7 +264,6 @@ impl Worker {
             renders: HashMap::new(),
             views: HashMap::new(),
             fetch: None,
-            read_receipts: false,
             receipts_loaded: HashSet::new(),
             selected: None,
             query: None,
@@ -340,13 +338,11 @@ impl Worker {
                 messages,
                 own_domains,
                 loader,
-                read_receipts,
                 options,
             } => {
                 self.views.clear();
                 self.current_match = None;
                 let had_selection = self.selected.take().is_some();
-                self.read_receipts = read_receipts;
                 self.receipts_loaded.clear();
                 self.renders = render_thread(&messages, &own_domains, options);
                 let inline = messages
@@ -373,10 +369,13 @@ impl Worker {
                 id,
                 look,
                 block_remote,
+                read_receipts,
             } => {
                 let selected = self.selected.clone();
-                let mut outputs: Vec<Output> =
-                    self.layout(&id, look, block_remote).into_iter().collect();
+                let mut outputs: Vec<Output> = self
+                    .layout(&id, look, block_remote, read_receipts)
+                    .into_iter()
+                    .collect();
                 outputs.extend(self.find(&id));
                 // A new view has no selection.
                 if selected.is_some() && self.selected.is_none() {
@@ -685,7 +684,13 @@ impl Worker {
     /// Lays message `id` out with `look`, building its view if the look (or `block_remote`)
     /// needs a new one. Under `Show all images`, a message's first view since its thread opened
     /// loads its read receipts.
-    fn layout(&mut self, id: &str, look: Look, block_remote: bool) -> Option<Output> {
+    fn layout(
+        &mut self,
+        id: &str,
+        look: Look,
+        block_remote: bool,
+        read_receipts: bool,
+    ) -> Option<Output> {
         let render = self.renders.get(id)?;
         let fonts = &self.fonts;
         let rebuild = self.views.get(id).is_none_or(|view| {
@@ -723,7 +728,8 @@ impl Worker {
             if self.selected.as_deref() == Some(id) {
                 self.selected = None;
             }
-            if self.read_receipts
+            if read_receipts
+                && !block_remote
                 && self.receipts_loaded.insert(id.to_owned())
                 && let Some(fetch) = &self.fetch
             {

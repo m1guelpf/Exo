@@ -427,12 +427,10 @@ impl Bodies {
             .map(|(_, domain)| domain.to_lowercase())
             .into_iter()
             .collect();
-        let read_receipts = self.images == RemoteContentBlocking::None;
         self.send(Job::Thread {
             messages: messages.iter().map(|message| (*message).clone()).collect(),
             own_domains,
             loader: loader.clone(),
-            read_receipts,
             options: self.options,
         });
     }
@@ -506,6 +504,9 @@ impl Bodies {
     /// changed. Until one arrives it's the last layout's height, or `None` the first time.
     pub fn height(&mut self, id: &str, look: Look) -> Option<f32> {
         let block_remote = self.blocks_images(id);
+        // Read from the setting as it is now: a thread opened under `Show all images` mustn't
+        // keep loading read receipts after the setting changes.
+        let read_receipts = self.images == RemoteContentBlocking::None;
         let entry = self.entries.entry(id.to_owned()).or_default();
         entry.facts.as_ref()?;
         if entry.asked != Some((look, block_remote)) {
@@ -514,6 +515,7 @@ impl Bodies {
                 id: id.to_owned(),
                 look,
                 block_remote,
+                read_receipts,
             };
             self.send(job);
         }
