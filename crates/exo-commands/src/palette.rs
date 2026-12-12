@@ -832,7 +832,18 @@ impl RowLayout {
             0.0
         };
         let title_budget = WIDTH - 2.0 * GUTTER - icon - (meta_width + 12.0);
-        let title = shape_title_galley(ctx, row, Color32::WHITE, title_budget);
+        let reserved_desc = command.description.as_deref().map_or(0.0, |desc| {
+            let max_desc = (title_budget * 0.48)
+                .max(160.0)
+                .min((title_budget - DESCRIPTION_GAP - 80.0).max(0.0));
+            SIDE.width(ctx, desc).min(max_desc)
+        });
+        let title_max = if reserved_desc > 0.0 {
+            (title_budget - DESCRIPTION_GAP - reserved_desc).max(0.0)
+        } else {
+            title_budget
+        };
+        let title = shape_title_galley(ctx, row, Color32::WHITE, title_max);
         let description = command.description.as_ref().and_then(|desc| {
             let desc_offset = title.size().x + TITLE_LETTER_SPACING + DESCRIPTION_GAP;
             let desc_width = title_budget - desc_offset;
@@ -966,11 +977,7 @@ fn shape_title_galley<A>(
     let described = row.command.description.is_some();
     let one_line = described || !row.title.contains(char::is_whitespace);
     job.wrap = TextWrapping {
-        max_width: if described {
-            (width - DESCRIPTION_GAP).max(0.0)
-        } else {
-            width
-        },
+        max_width: width,
         max_rows: if one_line { 1 } else { 2 },
         break_anywhere: one_line,
         overflow_character: Some('…'),
@@ -1832,5 +1839,38 @@ mod tests {
             texts.iter().any(|text| text == "Alpha"),
             "Escape frame immediately renders recomputed unfiltered rows, got {texts:?}"
         );
+    }
+
+    #[test]
+    fn description_stays_visible_beside_long_and_wide_titles() {
+        let ctx = Context::default();
+        ctx.set_os(OperatingSystem::Mac);
+        exo_ui::install(&ctx).expect("the system fonts load");
+
+        let cases = [
+            (
+                "Your account will be suspended unless you verify your identity immediately today",
+                "evil.example",
+            ),
+            (
+                "アカウント確認が必要ですアカウント確認が必要ですアカウント確認 (Open action)",
+                "evil.example",
+            ),
+        ];
+
+        ctx.run_ui(RawInput::default(), |ui| {
+            for (title, desc) in cases {
+                let command = Command::new("OPEN_ACTION", title, "open")
+                    .icon("data/open-links")
+                    .key_code(["⌘", "O"])
+                    .description(desc);
+                let ranked = Ranked::unranked(&command);
+                let laid = RowLayout::new(ui.ctx(), &ranked, 0.0);
+                let (_, galley) = laid.description.expect("description stays visible");
+                assert_eq!(galley.text(), desc);
+                assert_eq!(laid.title.rows.len(), 1);
+            }
+        })
+        .drop_without_applying_deltas();
     }
 }

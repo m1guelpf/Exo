@@ -111,6 +111,7 @@ pub(super) fn facts(render: &Render) -> Facts {
         unquoted_marketing: render.unquoted_is_marketing,
         quoted_marketing: render.quoted_is_marketing,
         tracking_blocked: !render.read_status_urls.is_empty(),
+        read_receipts: exo_mail::read_receipt_urls(render),
         remote_images: render.has_remote_images,
         unsubscribe: render
             .unsubscribe_link

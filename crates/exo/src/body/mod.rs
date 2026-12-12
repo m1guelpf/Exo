@@ -117,6 +117,8 @@ pub struct Facts {
     /// Read-receipt pixels were removed, so the header says "Email tracking blocked" unless the
     /// Images setting shows all images ([`Bodies::tracking_blocked`]).
     pub tracking_blocked: bool,
+    /// Resolved, loadable read-receipt URLs (loaded only under `Show all images`).
+    pub read_receipts: Vec<String>,
     /// Something in it loads from the network.
     pub remote_images: bool,
     /// The link an Unsubscribe would open when the headers have none.
@@ -280,6 +282,10 @@ pub struct Bodies {
     /// The messages last sent to the pipeline, in order.
     messages: Vec<String>,
     entries: HashMap<String, Entry>,
+    /// The open thread's image loader, for firing read receipts directly under `Show all images`.
+    loader: Option<Loader>,
+    /// Messages in the open thread whose read receipts have already been loaded.
+    receipts_loaded: HashSet<String>,
     /// The account's Images setting.
     images: RemoteContentBlocking,
     /// The messages whose images ⌘K Show Images showed, until the setting changes.
@@ -315,6 +321,8 @@ impl Bodies {
             pending,
             messages: Vec::new(),
             entries: HashMap::new(),
+            loader: None,
+            receipts_loaded: HashSet::new(),
             images: RemoteContentBlocking::default(),
             images_shown: HashSet::new(),
             selection: None,
@@ -417,6 +425,8 @@ impl Bodies {
         }
         self.messages = messages.iter().map(|message| message.id.clone()).collect();
         self.entries.retain(|id, _| self.messages.contains(id));
+        self.receipts_loaded.retain(|id| self.messages.contains(id));
+        self.loader = (!self.messages.is_empty()).then(|| loader.clone());
         for entry in self.entries.values_mut() {
             entry.asked = None;
             entry.hover = None;
@@ -449,10 +459,21 @@ impl Bodies {
         self.images_shown.insert(id.to_owned());
     }
 
+    /// Effective blocking policy for `id`, accounting for a per-message ⌘K Show Images reveal
+    /// (which downgrades `All` to `ReduceTracking` so images load while read receipts stay blocked).
+    fn blocking(&self, id: &str) -> RemoteContentBlocking {
+        match self.images {
+            RemoteContentBlocking::All if self.images_shown.contains(id) => {
+                RemoteContentBlocking::ReduceTracking
+            }
+            other => other,
+        }
+    }
+
     /// Whether `id`'s remote content is blocked, as it is under `Block all remote images` until
     /// shown.
     fn blocks_images(&self, id: &str) -> bool {
-        self.images == RemoteContentBlocking::All && !self.images_shown.contains(id)
+        self.blocking(id) == RemoteContentBlocking::All
     }
 
     /// Whether ⌘K Show Images would show anything in `id`.
@@ -463,7 +484,7 @@ impl Bodies {
     /// Whether `id`'s header says `Email tracking blocked`, because it had read receipts and only
     /// `Show all images` loads them.
     pub fn tracking_blocked(&self, id: &str) -> bool {
-        self.images != RemoteContentBlocking::None
+        self.blocking(id) != RemoteContentBlocking::None
             && self.facts(id).is_some_and(|facts| facts.tracking_blocked)
     }
 
@@ -502,24 +523,36 @@ impl Bodies {
 
     /// The height of `id`'s body when shown with `look`, asking for a layout when the look
     /// changed. Until one arrives it's the last layout's height, or `None` the first time.
+    ///
+    /// Under `Show all images`, the first time a rendered message is shown in this thread loads
+    /// its read receipts directly, without coupling receipt loading to Blitz view rebuilds.
     pub fn height(&mut self, id: &str, look: Look) -> Option<f32> {
-        let block_remote = self.blocks_images(id);
-        // Read from the setting as it is now: a thread opened under `Show all images` mustn't
-        // keep loading read receipts after the setting changes.
-        let read_receipts = self.images == RemoteContentBlocking::None;
-        let entry = self.entries.entry(id.to_owned()).or_default();
-        entry.facts.as_ref()?;
-        if entry.asked != Some((look, block_remote)) {
+        let blocking = self.blocking(id);
+        let block_remote = blocking == RemoteContentBlocking::All;
+        let entry = self.entries.get_mut(id)?;
+        let facts = entry.facts.as_ref()?;
+        if blocking == RemoteContentBlocking::None
+            && !facts.read_receipts.is_empty()
+            && let Some(loader) = &self.loader
+            && self.receipts_loaded.insert(id.to_owned())
+        {
+            for url in &facts.read_receipts {
+                loader.url(url, |_| {});
+            }
+        }
+        let needs_layout = entry.asked != Some((look, block_remote));
+        if needs_layout {
             entry.asked = Some((look, block_remote));
-            let job = Job::Layout {
+        }
+        let height = entry.laid.as_ref().map(|laid| laid.height);
+        if needs_layout {
+            self.send(Job::Layout {
                 id: id.to_owned(),
                 look,
                 block_remote,
-                read_receipts,
-            };
-            self.send(job);
+            });
         }
-        self.entries.get(id)?.laid.as_ref().map(|laid| laid.height)
+        height
     }
 
     /// How much wider than its column `id`'s body is, in CSS px, which is how far it scrolls
@@ -1143,22 +1176,26 @@ mod tests {
         };
         bodies.entries.entry("m".into()).or_default().facts = Some(facts);
         bodies.set_images(RemoteContentBlocking::None);
+        assert_eq!(bodies.blocking("m"), RemoteContentBlocking::None);
         assert!(
             !bodies.tracking_blocked("m") && !bodies.can_show_images("m"),
             "everything loads"
         );
         bodies.set_images(RemoteContentBlocking::ReduceTracking);
+        assert_eq!(bodies.blocking("m"), RemoteContentBlocking::ReduceTracking);
         assert!(
             bodies.tracking_blocked("m") && !bodies.can_show_images("m"),
             "the read receipt alone is blocked"
         );
         bodies.set_images(RemoteContentBlocking::All);
+        assert_eq!(bodies.blocking("m"), RemoteContentBlocking::All);
         assert!(
             bodies.tracking_blocked("m")
                 && bodies.blocks_images("m")
                 && bodies.can_show_images("m")
         );
         bodies.show_images("m");
+        assert_eq!(bodies.blocking("m"), RemoteContentBlocking::ReduceTracking);
         assert!(
             !bodies.blocks_images("m") && !bodies.can_show_images("m"),
             "shown"
@@ -1169,6 +1206,7 @@ mod tests {
         );
         bodies.set_images(RemoteContentBlocking::ReduceTracking);
         bodies.set_images(RemoteContentBlocking::All);
+        assert_eq!(bodies.blocking("m"), RemoteContentBlocking::All);
         assert!(
             bodies.blocks_images("m"),
             "a new setting forgets what was shown"

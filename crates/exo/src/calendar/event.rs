@@ -362,8 +362,9 @@ impl Event {
         let rsvp = invite
             .attendees
             .iter()
-            .find(|(_, email, _)| email.eq_ignore_ascii_case(me))
-            .map(|(_, _, response)| *response);
+            .any(|(_, email, _)| email.eq_ignore_ascii_case(me))
+            .then(|| invite.answer_of(me))
+            .flatten();
         let (start, end) = invite.zoned(tz);
         let all_day = invite.all_day;
         let span_row =

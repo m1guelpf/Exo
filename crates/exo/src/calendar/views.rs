@@ -10,7 +10,9 @@ use super::{
     event::{self, Event},
     form::Field,
     grid::{self, Grid, GridAction, GridMode},
-    invite_event, provider, repeat, share,
+    invite_event,
+    invites::{InviteMatch, match_invite},
+    provider, repeat, share,
     week::{Page, WeekAction},
 };
 
@@ -45,17 +47,30 @@ impl crate::Mail {
         let now = self.now.clone();
         let (guests, expanded) = self.calendar_overlay(&now, true, &[day.date]);
         let email = self.account.email();
+        let api_invite = self.calendar.invite.as_ref().map(invite_event);
+        let mut events = self.calendar_events(&now, api_invite.as_ref());
+        // Only highlight the calendar's matching event (or the invite placeholder), never an
+        // unrelated event that happens to share a spoofed UID.
+        let (has_matching, has_conflicting) = {
+            let data = self.account.calendar().data();
+            match api_invite
+                .as_ref()
+                .map(|inv| match_invite(&data.events, None, inv))
+            {
+                Some(InviteMatch::Matched(_)) => (true, false),
+                Some(InviteMatch::Conflict) => (false, true),
+                Some(InviteMatch::Absent) | None => (false, false),
+            }
+        };
         let invite_uid = self
             .calendar
             .invite
             .as_ref()
+            .filter(|_| !has_conflicting)
             .map(|invite| invite.uid.as_str());
-        let mut events = self.calendar_events(&now, invite_uid);
         // The invite being read, if the calendar doesn't have it.
         if let Some(invite) = &self.calendar.invite
-            && !events
-                .iter()
-                .any(|event| event.ical_uid.as_deref() == Some(invite.uid.as_str()))
+            && !has_matching
         {
             let colors = event::colors(self.account.settings());
             let (target_cal, _) = self.calendar_invite_target(invite);
@@ -527,13 +542,9 @@ impl crate::Mail {
         now: &Zoned,
     ) -> Option<(Event, CalendarEvent, bool)> {
         let email = self.account.email();
-        let invite_uid = self
-            .calendar
-            .invite
-            .as_ref()
-            .map(|invite| invite.uid.as_str());
+        let api_invite = self.calendar.invite.as_ref().map(invite_event);
         if let Some(event) = self
-            .calendar_events(now, invite_uid)
+            .calendar_events(now, api_invite.as_ref())
             .into_iter()
             .find(|event| event.key == key)
         {

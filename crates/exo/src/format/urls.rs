@@ -15,6 +15,31 @@ pub fn web(url: &str) -> Option<String> {
         .map(String::from)
 }
 
+/// The registrable site (`eTLD+1`) of an `http`/`https` URL, used to identify who controls an
+/// external action or link without subdomain spoofing. An oversized single domain (>32 ASCII
+/// characters) keeps its trailing 31 characters prefixed with `…` so the TLD stays visible.
+pub fn site(url: &str) -> Option<String> {
+    let parsed = url::Url::parse(url.trim()).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return None;
+    }
+    let domain = match parsed.host()? {
+        url::Host::Domain(host) => {
+            let host = host.trim_end_matches('.');
+            if host.is_empty() {
+                return None;
+            }
+            psl::domain_str(host).unwrap_or(host).to_owned()
+        }
+        host => host.to_string(),
+    };
+    if domain.is_ascii() && domain.len() > 32 {
+        Some(format!("…{}", &domain[domain.len() - 31..]))
+    } else {
+        Some(domain)
+    }
+}
+
 /// Percent-encodes every byte of `text` as UTF-8, except letters, digits and `-_.!~*'()`.
 pub fn encode_component(text: &str) -> String {
     text.bytes()
@@ -156,5 +181,34 @@ mod tests {
             "brightmoor.co/agenda"
         );
         assert_eq!(display("http://www.brightmoor.co/"), "brightmoor.co");
+    }
+
+    #[test]
+    fn site_extracts_registrable_domain_without_subdomain_spoofing() {
+        assert_eq!(
+            site("https://accounts.google.com.verify-session-0042.evil.example/login").as_deref(),
+            Some("evil.example")
+        );
+        assert_eq!(
+            site("https://google.com.evil.co/signin").as_deref(),
+            Some("evil.co")
+        );
+        assert_eq!(
+            site("https://www.shop.co.uk/orders/42").as_deref(),
+            Some("shop.co.uk")
+        );
+        assert_eq!(
+            site("https://attacker.github.io/phish").as_deref(),
+            Some("attacker.github.io")
+        );
+        assert_eq!(
+            site("https://r.evil.example./x").as_deref(),
+            Some("evil.example")
+        );
+        assert_eq!(site("http://192.0.2.1/x").as_deref(), Some("192.0.2.1"));
+        let long = site("https://very-long-attacker-owned-single-label-domain-name.example/x")
+            .expect("site");
+        assert!(long.starts_with('…') && long.ends_with(".example") && long.chars().count() == 32);
+        assert_eq!(site("javascript:alert(1)"), None);
     }
 }

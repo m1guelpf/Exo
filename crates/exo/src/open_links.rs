@@ -121,19 +121,35 @@ pub(crate) fn register(
                 .icon("data/open-links"),
         );
         if let Some(action) = action {
-            let row = Command::new(
+            let mut row = Command::new(
                 "OPEN_ACTION",
                 action.text.clone(),
                 commands::Action::OpenLinks(Action::OneClick(action.url.clone())),
-            );
-            commands.add(
-                row.aliases(["Open action", "Quick open"])
-                    .key_code(["⌘", "O"])
-                    .default_score(4.401)
-                    .icon("data/open-links"),
-            );
+            )
+            .aliases(["Open action", "Quick open"])
+            .key_code(["⌘", "O"])
+            .default_score(4.401)
+            .icon("data/open-links");
+            if let Some(site) = crate::format::urls::site(&action.url) {
+                row = row.description(site);
+            }
+            commands.add(row);
         }
     }
+}
+
+/// Whether `url` is a Google Calendar event page (`https://www.google.com/calendar/event…` or
+/// `https://calendar.google.com/calendar/event…`).
+fn is_google_calendar_event_url(url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(url) else {
+        return false;
+    };
+    parsed.scheme() == "https"
+        && parsed.host_str().is_some_and(|host| {
+            host.eq_ignore_ascii_case("www.google.com")
+                || host.eq_ignore_ascii_case("calendar.google.com")
+        })
+        && parsed.path().starts_with("/calendar/event")
 }
 
 /// The files a message lists here, which is every one but its inline images, invites included.
@@ -269,7 +285,7 @@ fn rows(found: &Found, query: &str) -> Vec<Command<commands::Action>> {
     let top = links.iter().position(|row| {
         row.declared
             || (row.title.to_lowercase().starts_with("more details")
-                && row.url.contains("https://www.google.com/calendar/event"))
+                && is_google_calendar_event_url(&row.url))
     });
     if let Some(top) = top.filter(|top| !links[*top].declared) {
         links[top].title = "Open in Google Calendar".to_owned();
@@ -287,8 +303,28 @@ fn rows(found: &Found, query: &str) -> Vec<Command<commands::Action>> {
         )
         .icon(icon)
         .stays_open_on_command();
-        match &row.description {
-            Some(description) => command.description(description.clone()),
+        let description = if row.action {
+            crate::format::urls::site(&row.url)
+        } else {
+            row.description.as_ref().map(|desc| {
+                // Replace a long spoofed subdomain with the registrable site so right-truncation
+                // never hides the owning domain.
+                let long_host = url::Url::parse(&row.url)
+                    .ok()
+                    .and_then(|u| {
+                        u.host_str()
+                            .map(|h| h.strip_prefix("www.").unwrap_or(h).len())
+                    })
+                    .is_some_and(|len| len > 32);
+                if long_host {
+                    crate::format::urls::site(&row.url).unwrap_or_else(|| desc.clone())
+                } else {
+                    desc.clone()
+                }
+            })
+        };
+        match description {
+            Some(desc) => command.description(desc),
             None => command,
         }
     };
@@ -696,6 +732,20 @@ mod tests {
             ..Found::default()
         };
         assert_eq!(titles(&calendar), ["Open in Google Calendar", "Agenda"]);
+
+        // An attacker URL carrying Google Calendar's URL in its query/path must not be promoted
+        // or retitled as `Open in Google Calendar`.
+        let spoofed_calendar = Found {
+            links: vec![
+                link("Agenda", "https://brightmoor.co/a"),
+                link(
+                    "More details »",
+                    "https://evil.example/?next=https://www.google.com/calendar/event?eid=1",
+                ),
+            ],
+            ..Found::default()
+        };
+        assert_eq!(titles(&spoofed_calendar), ["Agenda", "More details »"]);
     }
 
     #[test]

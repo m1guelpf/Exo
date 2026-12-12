@@ -57,24 +57,31 @@ pub(crate) fn has_remote_content(root: &NodeRef) -> bool {
     .is_some()
 }
 
+/// The read-receipt URLs in `render` that `Show all images` loads: resolved http(s) URLs,
+/// excluding relative placeholders and off-limits hosts.
+pub fn read_receipt_urls(render: &Render) -> Vec<String> {
+    let base = url::Url::parse(BASE_URL).expect("the base URL parses");
+    render
+        .read_status_urls
+        .iter()
+        .filter_map(|url| {
+            let url = base
+                .join(url)
+                .ok()
+                .filter(|url| matches!(url.scheme(), "http" | "https"))?;
+            let off_limits = url
+                .host_str()
+                .is_some_and(|host| crate::net::domain_matches(host, "superhuman.com"));
+            (!off_limits && !url.as_str().starts_with(BASE_URL)).then(|| url.into())
+        })
+        .collect()
+}
+
 /// Loads `render`'s read receipts, as `Show all images` does each time a message is shown
 /// expanded. What they answer is dropped.
 pub fn load_read_receipts(render: &Render, fetch: &dyn Fetch) {
-    let base = url::Url::parse(BASE_URL).expect("the base URL parses");
-    for url in &render.read_status_urls {
-        let Some(url) = base
-            .join(url)
-            .ok()
-            .filter(|url| matches!(url.scheme(), "http" | "https"))
-        else {
-            continue;
-        };
-        let off_limits = url
-            .host_str()
-            .is_some_and(|host| host.ends_with("superhuman.com"));
-        if !off_limits && !url.as_str().starts_with(BASE_URL) {
-            fetch.fetch(url.as_str(), Done::ignored(url.as_str()));
-        }
+    for url in read_receipt_urls(render) {
+        fetch.fetch(&url, Done::ignored(&url));
     }
 }
 
@@ -134,6 +141,29 @@ mod tests {
         assert!(
             !remote("<p>See https://x.io/a.png</p>"),
             "text isn't loaded"
+        );
+    }
+
+    #[test]
+    fn filters_read_receipt_urls_by_scheme_and_host() {
+        let render = Render {
+            read_status_urls: vec![
+                "https://t.yesware.com/open.gif".into(),
+                "https://r.superhuman.com/open.gif".into(),
+                "https://r.superhuman.com./open.gif".into(),
+                "https://superhuman.com/open.gif".into(),
+                "https://notsuperhuman.com/open.gif".into(),
+                "javascript:alert(1)".into(),
+                "relative.gif".into(),
+            ],
+            ..Render::default()
+        };
+        assert_eq!(
+            read_receipt_urls(&render),
+            [
+                "https://t.yesware.com/open.gif",
+                "https://notsuperhuman.com/open.gif",
+            ]
         );
     }
 }

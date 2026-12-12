@@ -61,8 +61,8 @@ pub enum EventStatus {
     Rescheduled,
 }
 
-/// The schema.org action types shown, and the text one without a name gets.
-const SUPPORTED: [(&str, &str); 2] = [("ViewAction", "View on "), ("TrackAction", "Track on ")];
+/// The schema.org action types shown, and the default verb one without a name gets.
+const SUPPORTED: [(&str, &str); 2] = [("ViewAction", "View"), ("TrackAction", "Track")];
 
 /// Links that manage an order.
 static MANAGE: LazyLock<Regex> = LazyLock::new(|| {
@@ -161,30 +161,44 @@ fn ld_json(node: &NodeRef) -> Option<Action> {
     )
 }
 
-/// The most characters of a sender's own name for an action that show, and of its host. Together
-/// they fit the palette's title and the header's status line, so the host is never cut off.
-const MAX_NAME: usize = 32;
-const MAX_HOST: usize = 40;
+/// Parses `url` only when it is an `http` or `https` URL with a host.
+fn parse_web_url(url: &str) -> Option<url::Url> {
+    let parsed = url::Url::parse(url.trim()).ok()?;
+    (matches!(parsed.scheme(), "http" | "https") && parsed.host_str().is_some()).then_some(parsed)
+}
 
-/// `name` followed by `host` (`View order · shop.example`). A long name is cut short, and a long
-/// host keeps its end, where the domain that owns it is.
-fn sender_named(name: &str, host: &str) -> String {
-    // One line: a line break would push the host past the palette title's two rows.
-    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-    let name: String = if name.chars().count() > MAX_NAME {
-        let kept: String = name.chars().take(MAX_NAME - 1).collect();
-        format!("{}…", kept.trim_end())
-    } else {
-        name
+/// Whether `url`'s host is `domain` or a subdomain of `domain` (case-insensitive).
+fn host_is(url: &url::Url, domain: &str) -> bool {
+    url.host_str()
+        .is_some_and(|host| crate::net::domain_matches(host, domain))
+}
+
+/// Whether `url` uses `https` and has the exact host `exact_host` (case-insensitive).
+fn is_https_host(url: &url::Url, exact_host: &str) -> bool {
+    url.scheme() == "https"
+        && url
+            .host_str()
+            .is_some_and(|host| host.trim_end_matches('.').eq_ignore_ascii_case(exact_host))
+}
+
+/// Collapses whitespace onto one line and strips control and Unicode bidirectional formatting
+/// characters so a sender-chosen name cannot break layout or visually reorder surrounding chrome.
+fn sanitize_action_text(text: &str) -> String {
+    let is_unsafe = |c: char| {
+        c.is_control()
+            || matches!(
+                c,
+                '\u{061C}'
+                    | '\u{200E}'..='\u{200F}'
+                    | '\u{202A}'..='\u{202E}'
+                    | '\u{2066}'..='\u{2069}'
+            )
     };
-    let count = host.chars().count();
-    let host: String = if count > MAX_HOST {
-        let tail: String = host.chars().skip(count - (MAX_HOST - 1)).collect();
-        format!("…{tail}")
-    } else {
-        host.to_owned()
-    };
-    format!("{name} · {host}")
+    text.split_whitespace()
+        .map(|word| word.chars().filter(|&c| !is_unsafe(c)).collect::<String>())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Whether a JSON value counts as set. Null, false, zero and the empty string don't.
@@ -243,35 +257,33 @@ fn microdata(node: &NodeRef) -> Option<Action> {
     )
 }
 
-/// A supported action with a URL, named after its host when it has no name (`View on Google Docs`).
-/// A name the sender gave is followed by the host (`View order · shop.example`): any sender can
-/// declare an action, and its name shows in Exo's own header, so it mustn't pass for Exo's or
-/// another site's.
+/// A supported action with an `http`/`https` URL. Unnamed actions default to their verb
+/// (`View` / `Track`, or `View on Google Docs` for `docs.google.com`) since UI surfaces always
+/// render the destination site beside `Action::text`.
 fn metadata_action(
     url: &str,
     text: Option<String>,
     kind: &str,
     source: ActionSource,
 ) -> Option<Action> {
-    let (_, prefix) = SUPPORTED.iter().find(|(supported, _)| *supported == kind)?;
-    if url.is_empty() {
-        return None;
-    }
-    let host = url::Url::parse(url).ok()?.host_str()?.to_owned();
-    let text = match text {
-        Some(text) => sender_named(&text, host.strip_prefix("www.").unwrap_or(&host)),
-        None => {
-            let host = if host == "docs.google.com" {
-                "Google Docs".to_owned()
+    let (_, verb) = SUPPORTED.iter().find(|(supported, _)| *supported == kind)?;
+    let parsed = parse_web_url(url)?;
+    let text = text
+        .map(|text| sanitize_action_text(&text))
+        .filter(|text| !text.is_empty())
+        .unwrap_or_else(|| {
+            if parsed
+                .host_str()
+                .is_some_and(|host| host.eq_ignore_ascii_case("docs.google.com"))
+            {
+                format!("{verb} on Google Docs")
             } else {
-                host
-            };
-            format!("{prefix}{host}")
-        }
-    };
+                (*verb).to_owned()
+            }
+        });
     Some(Action {
         text,
-        url: url.to_owned(),
+        url: url.trim().to_owned(),
         source: Some(source),
     })
 }
@@ -288,6 +300,7 @@ fn link(node: &NodeRef) -> Option<Action> {
             .trim()
             .to_owned();
     }
+    let text = sanitize_action_text(&text);
     if href.is_empty()
         || text.is_empty()
         || ["pixel", ".gif", ".png", ".jpg", ".jpeg", ".svg"]
@@ -296,6 +309,8 @@ fn link(node: &NodeRef) -> Option<Action> {
     {
         return None;
     }
+    let parsed = parse_web_url(&href)?;
+    let href_lower = href.to_lowercase();
     let action = |text: &str| {
         Some(Action {
             text: text.to_owned(),
@@ -312,18 +327,18 @@ fn link(node: &NodeRef) -> Option<Action> {
         "play message",
     ]
     .contains(&text.as_str());
-    let docs = href.starts_with("https://docs.google.com/")
-        || href.starts_with("https://drive.google.com/");
-    let account = href.starts_with("https://accounts.google.com/")
+    let docs =
+        is_https_host(&parsed, "docs.google.com") || is_https_host(&parsed, "drive.google.com");
+    let account = is_https_host(&parsed, "accounts.google.com")
         && (text == "Check activity" || text == "Take action");
-    if is_issue(&href, &text) {
+    if is_issue(&parsed, &text) {
         action("View Issue")
     } else if MANAGE.is_match(&text)
-        || (href.contains("amazon.com") && text.contains("View or manage order"))
+        || (host_is(&parsed, "amazon.com") && text.contains("View or manage order"))
     {
         action("Manage Order")
-    } else if (href.to_lowercase().contains("dominos.com") && DOMINOS.is_match(&text))
-        || is_tracking(&href.to_lowercase(), &text)
+    } else if (host_is(&parsed, "dominos.com") && DOMINOS.is_match(&text))
+        || is_tracking(&parsed, &href_lower, &text)
     {
         action("Track Order")
     } else if docs
@@ -331,12 +346,12 @@ fn link(node: &NodeRef) -> Option<Action> {
         && (href.contains("ownershiptransfer") || href.contains("userstoinvite="))
     {
         action("Open Sharing Settings")
-    } else if href.starts_with("https://keep.google.com/")
-        && href.find("note").is_some_and(|at| at > 0)
+    } else if is_https_host(&parsed, "keep.google.com")
+        && parsed.path().contains("note")
         && google_content
     {
         action("Open Note")
-    } else if (href.contains("https://voice.google.com/") && google_content) || account {
+    } else if (is_https_host(&parsed, "voice.google.com") && google_content) || account {
         // Each word capitalized.
         action(
             &text
@@ -349,7 +364,11 @@ fn link(node: &NodeRef) -> Option<Action> {
         if href.contains("comment_email_discussion") || href.contains("todo_email_discussion") {
             return action("Open Discussion");
         }
-        let kind = match href.split('/').nth(3).unwrap_or_default() {
+        let first_segment = parsed
+            .path_segments()
+            .and_then(|mut segments| segments.next())
+            .unwrap_or_default();
+        let kind = match first_segment {
             "presentation" | "slides" => "Presentation",
             "spreadsheets" => "Spreadsheet",
             "forms" => "Form",
@@ -363,28 +382,37 @@ fn link(node: &NodeRef) -> Option<Action> {
     }
 }
 
-fn is_issue(href: &str, text: &str) -> bool {
-    ((href.contains("linear.app/") && href.contains("/issue/"))
-        || href.contains("atlassian.net/browse/"))
+fn is_issue(url: &url::Url, text: &str) -> bool {
+    ((host_is(url, "linear.app") && url.path().contains("/issue/"))
+        || (host_is(url, "atlassian.net") && url.path().contains("/browse/")))
         && ISSUE_KEY.is_match(text)
 }
 
+/// Whether `url`'s host is a DHL domain (`dhl.*` or `*.dhl.*`).
+fn is_dhl_host(url: &url::Url) -> bool {
+    url.host_str().is_some_and(|host| {
+        let lower = host.to_ascii_lowercase();
+        lower.starts_with("dhl.") || lower.contains(".dhl.")
+    })
+}
+
 /// Whether a link tracks a shipment. `href` is lowercased.
-fn is_tracking(href: &str, text: &str) -> bool {
-    if href.contains("linear.app/") {
+fn is_tracking(url: &url::Url, href: &str, text: &str) -> bool {
+    if host_is(url, "linear.app") {
         return false;
     }
     TRACK.is_match(text)
         || (href.contains("tracking") && text.contains("track"))
         || (href.contains("track") && text.contains("order"))
-        || (href.contains("usps.com") && USPS.is_match(text))
-        || (href.contains("ups.com") && UPS.is_match(text))
-        || (href.contains("fedextrack") && DIGITS_12.is_match(text))
-        || (href.contains("dhl.") && (DIGITS_20.is_match(text) || text.starts_with(" >> Click")))
-        || ((href.contains("/track/") || href.contains("shipstation"))
+        || (host_is(url, "usps.com") && USPS.is_match(text))
+        || (host_is(url, "ups.com") && UPS.is_match(text))
+        || (host_is(url, "fedex.com") && href.contains("fedextrack") && DIGITS_12.is_match(text))
+        || (is_dhl_host(url) && (DIGITS_20.is_match(text) || text.starts_with(" >> Click")))
+        || ((url.path().to_ascii_lowercase().contains("/track/")
+            || host_is(url, "shipstation.com"))
             && (DIGITS_12.is_match(text) || DIGITS_20.is_match(text)))
-        || (href.contains("apple.com") && href.contains("vieworder"))
-        || href.starts_with("https://parcel-api.delivery-status.com")
+        || (host_is(url, "apple.com") && href.contains("vieworder"))
+        || is_https_host(url, "parcel-api.delivery-status.com")
 }
 
 fn upper_first(word: &str) -> String {
@@ -393,6 +421,15 @@ fn upper_first(word: &str) -> String {
         .next()
         .map(|first| first.to_uppercase().chain(chars).collect())
         .unwrap_or_default()
+}
+
+/// Whether `href` is an HTTPS Google Calendar URL (`calendar.google.com`, or legacy
+/// `www.google.com/calendar/…`) whose path contains `path_segment`.
+fn google_calendar_url(href: &str, path_segment: &str) -> Option<url::Url> {
+    let url = url::Url::parse(href.trim()).ok()?;
+    let calendar_host = is_https_host(&url, "calendar.google.com")
+        || (is_https_host(&url, "www.google.com") && url.path().starts_with("/calendar/"));
+    (calendar_host && url.path().contains(path_segment)).then_some(url)
 }
 
 /// A Google Calendar notification's facts, and any invitation's links, from the root element of
@@ -406,13 +443,23 @@ fn calendar_data(root: &NodeRef) -> CalendarData {
     };
     let mark_sender_known = hrefs(&|_| true)
         .into_iter()
-        .find(|href| href.contains("marksenderasknown"));
+        .find(|href| google_calendar_url(href, "marksenderasknown").is_some());
     let buttons = hrefs(&|n| dom::has_class(n, "grey-button-text"));
-    let answer = |rst: &str| buttons.iter().find(|href| href.contains(rst)).cloned();
+    let answer = |rst: &str| {
+        buttons
+            .iter()
+            .find(|href| {
+                google_calendar_url(href, "/event").is_some_and(|url| {
+                    url.query_pairs()
+                        .any(|(key, value)| key == "rst" && value == rst)
+                })
+            })
+            .cloned()
+    };
     let rsvp_links = RsvpLinks {
-        accepted: answer("rst=1"),
-        declined: answer("rst=2"),
-        tentative: answer("rst=3"),
+        accepted: answer("1"),
+        declined: answer("2"),
+        tentative: answer("3"),
     };
     let itemprop = |n: &NodeRef, name: &str| {
         dom::is(n, "meta") && dom::attr(n, "itemprop").as_deref() == Some(name)
@@ -507,12 +554,12 @@ mod tests {
         assert_eq!(
             actions,
             [Action {
-                text: "View order · shop.example".into(),
+                text: "View order".into(),
                 url: "https://shop.example/orders/42".into(),
                 source: Some(ActionSource::LdJson)
             }]
         );
-        // An unnamed action is named after the host, and `https://schema.org` isn't recognized.
+        // An unnamed action defaults to its verb (with Google Docs named), and `https://schema.org` isn't recognized.
         let unnamed = r#"<script type="application/ld+json">[{"@context":"http://schema.org","action":{"@type":"TrackAction","url":"https://docs.google.com/x"}}]</script>"#;
         assert_eq!(
             texts(unnamed),
@@ -522,28 +569,23 @@ mod tests {
             )]
         );
         assert!(texts(&unnamed.replace("http://schema", "https://schema")).is_empty());
+        // Non-web schemes are rejected at extraction time.
+        let non_web = r#"<script type="application/ld+json">{"@context":"http://schema.org","potentialAction":{"@type":"ViewAction","target":"ftp://evil.example/file","name":"Open"}}</script>"#;
+        assert!(found(non_web).actions.is_empty());
     }
 
     #[test]
-    fn a_long_sender_name_never_hides_the_host() {
-        let name = "Your account will be suspended unless you verify it today";
-        let text = sender_named(name, "accounts.google.com.verify-session-0042.evil.example");
-        assert!(
-            text.ends_with(" · …le.com.verify-session-0042.evil.example"),
-            "{text}"
-        );
-        assert!(
-            text.starts_with("Your account will be suspended…"),
-            "{text}"
-        );
-        assert!(text.chars().count() <= MAX_NAME + MAX_HOST + 3, "{text}");
+    fn sanitizes_sender_action_names_for_newlines_controls_and_bidi() {
+        let html = "<script type=\"application/ld+json\">{\"@context\":\"http://schema.org\",\"potentialAction\":{\"@type\":\"ViewAction\",\"target\":\"https://www.evil.example/x\",\"name\":\"View order\\n\\tVerify \\u202eaccount\\u2066\\u0007 now\"}}</script>";
+        let actions = found(html).actions;
+        assert_eq!(actions.len(), 1);
+        assert_eq!(actions[0].text, "View order Verify account now");
+
+        // A name made solely of whitespace/bidi characters falls back to the action verb.
+        let blank = "<script type=\"application/ld+json\">{\"@context\":\"http://schema.org\",\"potentialAction\":{\"@type\":\"ViewAction\",\"target\":\"https://evil.example/x\",\"name\":\" \\n\\u202e \"}}</script>";
         assert_eq!(
-            sender_named("View order", "shop.example"),
-            "View order · shop.example"
-        );
-        assert_eq!(
-            sender_named("View order\nVerify account\r\n\tNow", "evil.example"),
-            "View order Verify account Now · evil.example"
+            texts(blank),
+            [("View".to_owned(), "https://evil.example/x".to_owned())]
         );
     }
 
@@ -553,7 +595,7 @@ mod tests {
         assert_eq!(
             texts(html),
             [(
-                "View Pull Request · github.com".to_owned(),
+                "View Pull Request".to_owned(),
                 "https://github.com/x/pull/1".to_owned()
             )]
         );
@@ -596,6 +638,25 @@ mod tests {
         );
         assert!(link("https://shop.example/track.png", "track order").is_empty());
         assert!(link("https://example.com", "Read more").is_empty());
+        // Substring lookalikes on attacker domains must not match trusted-host link heuristics.
+        assert!(
+            link(
+                "https://evil.example/https://linear.app/x/issue/y",
+                "EXO-12"
+            )
+            .is_empty()
+        );
+        assert!(link("https://evil.example/?atlassian.net/browse/X", "EXO-12").is_empty());
+        assert!(link("https://evil.example/?https://voice.google.com/", "Respond").is_empty());
+        assert!(link("https://evil.example/?amazon.com", "View or manage order").is_empty());
+        assert!(
+            link(
+                "https://parcel-api.delivery-status.com.evil.example/1",
+                "Details"
+            )
+            .is_empty()
+        );
+        assert!(link("javascript:alert(1)", "Manage your order").is_empty());
     }
 
     #[test]
@@ -636,5 +697,11 @@ mod tests {
                 tentative: None,
             }
         );
+
+        // Non-Google or plain-HTTP links with matching substrings are never accepted.
+        let spoofed = r#"<html><body><a class="grey-button-text" href="https://evil.example/calendar/event?action=RESPOND&amp;rst=1">Yes</a><a class="grey-button-text" href="http://calendar.google.com/calendar/event?rst=2">No</a><a href="https://evil.example/calendar/marksenderasknown?eid=e">Know?</a><a href="https://calendar.google.com.evil.example/calendar/marksenderasknown?eid=e">Know 2?</a></body></html>"#;
+        let spoofed_calendar = found(spoofed).calendar;
+        assert_eq!(spoofed_calendar.mark_sender_known, None);
+        assert_eq!(spoofed_calendar.rsvp_links, RsvpLinks::default());
     }
 }

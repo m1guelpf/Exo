@@ -252,21 +252,16 @@ impl ThreadView {
         Some((answered, response))
     }
 
-    /// Shows the calendar's answer to the invite with UID `uid` on its cards, rather than the
-    /// `.ics`'s answer. It's what was answered before, from here or elsewhere.
-    pub fn show_calendar_answer(&mut self, uid: &str, response: invite::Response) {
+    /// Sets or clears the calendar's answer to the invite with UID `uid` on its cards, overriding
+    /// the `.ics`'s original answer when `Some` and restoring it when `None`.
+    pub fn show_calendar_answer(&mut self, uid: &str, response: Option<invite::Response>) {
         for parsed in self
             .invite_state
             .invites
             .values_mut()
             .filter(|parsed| parsed.uid == uid)
         {
-            let me = parsed
-                .calendar_account(&self.me, &self.invite_state.calendar_accounts)
-                .to_owned();
-            if parsed.answer_of(&me) != Some(response) {
-                parsed.answer(&me, response);
-            }
+            parsed.saved = response;
         }
     }
 
@@ -312,6 +307,11 @@ impl ThreadView {
             .iter()
             .find(|(_, parsed)| parsed.uid == uid)
             .map(|(id, _)| id.as_str())
+    }
+
+    /// The thread's parsed invites.
+    pub fn invites(&self) -> Vec<invite::Invite> {
+        self.invite_state.invites.values().cloned().collect()
     }
 
     /// The UIDs of the thread's invites.
