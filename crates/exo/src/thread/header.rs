@@ -48,6 +48,9 @@ const ELLIPSIS: &str = "…";
 const CLAMPED_EMPTY_LINE: f32 = 4.0;
 /// The status line: 12px/16px bold, `padding: 8px 0 1px; margin-bottom: 3px`.
 const STATUS: TextStyle = TextStyle::new(Font::new(Family::Sans, 700), 12.0, 16.0);
+/// The destination host beside an external email action: 12px/16px regular so it reads as a
+/// distinct external origin rather than Exo's own bold status button.
+const STATUS_HOST: TextStyle = TextStyle::new(Font::new(Family::Sans, 400), 12.0, 16.0);
 const STATUS_HEIGHT: f32 = 8.0 + 16.0 + 1.0 + 3.0;
 /// Chips sit on the subject's line box, below the line box's top (measured).
 const CHIP_TOP: f32 = 11.0;
@@ -607,43 +610,51 @@ pub(super) fn show(
     let status_top = label.top() + arrangement.height + 1.0;
     match status {
         Some(status @ (Status::Unsubscribe | Status::Action(_))) => {
-            let (text, keys) = match status {
-                Status::Action(action) => (action.text.as_str(), &["⌘", "O"]),
-                _ => ("Unsubscribe", &["⌘", "U"]),
+            let (hit_width, tooltip_text, keys) = match status {
+                Status::Action(action) => {
+                    let (width, tip) = paint_action_status(
+                        painter,
+                        pos2(label.left(), status_top + 8.0),
+                        action,
+                        label.width().max(1.0),
+                        palette.text_base_accent,
+                        palette.text_base_subdued,
+                    );
+                    (width, tip, &["⌘", "O"])
+                }
+                _ => {
+                    let text = "Unsubscribe";
+                    let width = STATUS.paint_line(
+                        painter,
+                        pos2(label.left(), status_top + 8.0),
+                        text,
+                        palette.text_base_accent,
+                        None,
+                    );
+                    (width, text.to_owned(), &["⌘", "U"])
+                }
             };
-            let width = STATUS
-                .single_line(painter, text, Color32::PLACEHOLDER, None)
-                .size()
-                .x;
-            let hit = Rect::from_min_size(pos2(label.left(), status_top), vec2(width, 25.0));
+            let hit = Rect::from_min_size(pos2(label.left(), status_top), vec2(hit_width, 25.0));
             // A pointer cursor over a status line that does something.
             let response = ui
                 .interact(hit, id.with("status"), Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
-            STATUS.paint_line(
-                painter,
-                pos2(label.left(), status_top + 8.0),
-                text,
-                palette.text_base_accent,
-                None,
-            );
             let focused = focus == Some(Control::Status);
             if focused {
                 // `box-shadow: 0 2px #aeb1dd` under the button's box (`padding: 8px 0 1px`).
-                let line = Rect::from_min_size(pos2(label.left(), hit.bottom()), vec2(width, 2.0));
+                let line =
+                    Rect::from_min_size(pos2(label.left(), hit.bottom()), vec2(hit_width, 2.0));
                 painter.rect_filled(exo_ui::pixel_snap(line), 0.0, STATUS_FOCUS);
             }
             // The tooltip's left middle sits 10px out from the status's right middle, and the
             // tooltip's middle is 15.5px below the status's top.
             let mut anchor = response.clone();
             anchor.rect.max.y = hit.top() + 31.0;
-            KeyTooltip { text, keys }.show_at_focused(
-                ui,
-                &anchor,
-                Placement::Right(10.0),
-                focused,
-                None,
-            );
+            KeyTooltip {
+                text: &tooltip_text,
+                keys,
+            }
+            .show_at_focused(ui, &anchor, Placement::Right(10.0), focused, None);
             if response.clicked() {
                 actions.push(Control::Status.action(Some(status)));
             }
@@ -660,6 +671,40 @@ pub(super) fn show(
         None => {}
     }
     actions
+}
+
+/// Paints an external email action's label and owning site within `max_width` CSS px so a long
+/// sender-chosen name or wide glyphs can never push the destination site off the status line.
+/// Returns `(painted_width, tooltip_text)`.
+fn paint_action_status(
+    painter: &egui::Painter,
+    at: egui::Pos2,
+    action: &exo_mail::Action,
+    max_width: f32,
+    accent: Color32,
+    subdued: Color32,
+) -> (f32, String) {
+    let tail = crate::format::urls::site(&action.url).map(|site| format!(" · {site}"));
+    let reserve = tail.as_deref().map_or(0.0, |tail| {
+        STATUS_HOST.width(painter.ctx(), tail).min(max_width * 0.55)
+    });
+    let label_w = STATUS.paint_line(
+        painter,
+        at,
+        &action.text,
+        accent,
+        Some((max_width - reserve).max(0.0)),
+    );
+    let tail_w = tail.as_deref().map_or(0.0, |tail| {
+        let avail = (max_width - label_w).max(0.0);
+        let limit = (STATUS_HOST.width(painter.ctx(), tail) > avail + 0.5).then_some(avail);
+        STATUS_HOST.paint_line(painter, pos2(at.x + label_w, at.y), tail, subdued, limit)
+    });
+    let tip = match tail {
+        Some(tail) => format!("{}{tail}", action.text),
+        None => action.text.clone(),
+    };
+    (label_w + tail_w, tip)
 }
 
 /// The legacy chevrons for Previous and Next thread.
@@ -949,6 +994,77 @@ mod tests {
         assert_eq!(
             break_points("follow-ups  on 2026-11 -x a--b"),
             ["follow-", "ups  ", "on ", "2026-11 ", "-x ", "a--", "b"]
+        );
+    }
+
+    #[test]
+    fn action_status_keeps_site_visible_within_narrow_columns() {
+        let ctx = egui::Context::default();
+        exo_ui::install(&ctx).expect("the system fonts load");
+        let area = Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 200.0));
+        let cases = [
+            (
+                320.0,
+                "Your account will be suspended unless you verify it immediately",
+                "https://accounts.google.com.verify-session-0042.evil.example/login",
+            ),
+            (
+                280.0,
+                "アカウント確認が必要ですアカウント確認が必要ですアカウント確認",
+                "https://evil.example/verify",
+            ),
+            (320.0, "Manage Order", "https://evil.example/phish"),
+        ];
+        let mut results = Vec::new();
+        let output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(area),
+                ..Default::default()
+            },
+            |ui| {
+                for (limit, text, url) in cases {
+                    let action = exo_mail::Action {
+                        text: text.into(),
+                        url: url.into(),
+                        source: Some(exo_mail::ActionSource::LdJson),
+                    };
+                    results.push((
+                        limit,
+                        paint_action_status(
+                            ui.painter(),
+                            egui::Pos2::ZERO,
+                            &action,
+                            limit,
+                            Color32::WHITE,
+                            Color32::GRAY,
+                        ),
+                    ));
+                }
+            },
+        );
+        let painted_texts: Vec<String> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect();
+        output.drop_without_applying_deltas();
+        for (limit, (width, tip)) in &results {
+            assert!(*width <= *limit + 1.0, "overflowed {limit}px: {width}");
+            assert!(
+                tip.ends_with(" · evil.example"),
+                "unexpected tooltip: {tip}"
+            );
+        }
+        assert_eq!(
+            painted_texts
+                .iter()
+                .filter(|text| *text == " · evil.example")
+                .count(),
+            cases.len(),
+            "every action paints its full owning site, got {painted_texts:?}"
         );
     }
 }

@@ -215,17 +215,22 @@ pub fn is_public_ipv6(ip: Ipv6Addr) -> bool {
         || segments[..4] == [0x100, 0, 0, 0])
 }
 
+/// Whether `host` equals `domain` or is a subdomain of `domain` (case-insensitive, ignoring any
+/// trailing FQDN dot).
+pub(crate) fn domain_matches(host: &str, domain: &str) -> bool {
+    let host = host.trim_end_matches('.');
+    host.eq_ignore_ascii_case(domain)
+        || host.len().checked_sub(domain.len() + 1).is_some_and(|at| {
+            host.as_bytes()[at] == b'.' && host[at + 1..].eq_ignore_ascii_case(domain)
+        })
+}
+
 /// Whether a URL host is on the public internet (not `localhost`, `*.localhost`, or a non-public
 /// IP literal).
 pub fn is_public_host(host: url::Host<&str>) -> bool {
     match host {
         url::Host::Domain(domain) => {
-            let domain = domain.trim_end_matches('.');
-            !domain.is_empty()
-                && !domain.eq_ignore_ascii_case("localhost")
-                && !domain
-                    .get(domain.len().saturating_sub(".localhost".len())..)
-                    .is_some_and(|suffix| suffix.eq_ignore_ascii_case(".localhost"))
+            !domain.trim_end_matches('.').is_empty() && !domain_matches(domain, "localhost")
         }
         url::Host::Ipv4(ip) => is_public_ipv4(ip),
         url::Host::Ipv6(ip) => is_public_ipv6(ip),

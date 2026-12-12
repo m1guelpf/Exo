@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use exo_commands::{Hint, Toast};
-use exo_store::{CalendarEvent, EventAttendee, EventPerson, EventTime};
+use exo_store::{CalendarEvent, EventAttendee, EventPerson, EventTime, StoredEvent};
 use jiff::Zoned;
 
 use super::{Context, Rsvp, Source, provider, save::Prompt};
@@ -121,6 +121,18 @@ impl crate::Mail {
                     self.account.email().to_owned(),
                 ),
             };
+            if matches!(
+                match_invite(
+                    &self.account.calendar().data().events,
+                    Some(&calendar),
+                    &source,
+                ),
+                InviteMatch::Conflict
+            ) {
+                self.commands
+                    .toast(Toast::new("RSVP not saved because event has changed."));
+                return;
+            }
             let thread = self.thread.as_ref().map(|thread| thread.id().to_owned());
             let links = source
                 .ical_uid
@@ -209,18 +221,34 @@ impl crate::Mail {
             }
             return;
         }
+        // To the primary calendar of the account it invites.
+        let (calendar, account) = self.calendar_invite_target(&invite);
+        let api_invite = invite_event(&invite);
+        if matches!(
+            match_invite(
+                &self.account.calendar().data().events,
+                Some(&calendar),
+                &api_invite,
+            ),
+            InviteMatch::Conflict
+        ) {
+            if let Some(thread) = &mut self.thread {
+                thread.show_calendar_answer(&invite.uid, None);
+            }
+            self.commands
+                .toast(Toast::new("RSVP not saved because event has changed."));
+            return;
+        }
         let mark_done = self.rsvp_marks_done();
         // The card shows this answer now, not the calendar's from before it.
         self.calendar.answers.1.insert(invite.uid.clone(), response);
-        // To the primary calendar of the account it invites.
-        let (calendar, account) = self.calendar_invite_target(&invite);
         let thread = self.thread.as_ref().map(|thread| thread.id().to_owned());
         self.account
             .calendar()
             .queue(exo_store::CalendarChange::RespondToInvite {
                 calendar,
                 account,
-                invite: invite_event(&invite),
+                invite: api_invite,
                 status: response.to_store(),
                 thread,
                 links: self.calendar_invite_links(&invite.uid),
@@ -251,7 +279,7 @@ impl crate::Mail {
     }
 
     /// The open thread's invite cards show my answer as given here since it opened, else as the
-    /// calendar has it (the `.ics` has the answer from when it was sent).
+    /// calendar has it (or `None` to fall back to the `.ics`'s original answer).
     pub(super) fn calendar_read_answers(&mut self) {
         let Some(thread) = &self.thread else {
             self.calendar.answers = (String::new(), BTreeMap::new());
@@ -260,27 +288,67 @@ impl crate::Mail {
         if self.calendar.answers.0 != thread.id() {
             self.calendar.answers = (thread.id().to_owned(), BTreeMap::new());
         }
-        let uids = thread.invite_uids();
-        if uids.is_empty() {
+        let invites = thread.invites();
+        if invites.is_empty() {
             return;
         }
         let data = self.account.calendar().data();
-        for uid in uids {
+        for invite in invites {
+            let uid = invite.uid.clone();
+            let api_invite = invite_event(&invite);
             let calendar = || {
-                let stored = data
-                    .events
-                    .iter()
-                    .find(|stored| stored.event.ical_uid.as_deref() == Some(uid.as_str()))?;
+                let InviteMatch::Matched(stored) = match_invite(&data.events, None, &api_invite)
+                else {
+                    return None;
+                };
                 let me = self.calendar_account(&stored.calendar_id);
                 stored.event.my_rsvp(&me).map(Response::from_store)
             };
-            let Some(answer) = self.calendar.answers.1.get(&uid).copied().or_else(calendar) else {
-                continue;
-            };
+            let answer = self.calendar.answers.1.get(&uid).copied().or_else(calendar);
             if let Some(thread) = &mut self.thread {
                 thread.show_calendar_answer(&uid, answer);
             }
         }
+    }
+}
+
+/// How a parsed invite matches the synced calendar's cached events.
+pub(super) enum InviteMatch<'a> {
+    /// A live synced event whose identity (UID, organizer, title, time) matches the invite.
+    Matched(&'a StoredEvent),
+    /// A live synced event shares the UID with a different identity, or the invite has no UID.
+    Conflict,
+    /// No live synced event shares the UID.
+    Absent,
+}
+
+/// Matches `invite` against live events in `events` (restricted to `calendar_id` when given).
+pub(super) fn match_invite<'a>(
+    events: &'a [StoredEvent],
+    calendar_id: Option<&str>,
+    invite: &CalendarEvent,
+) -> InviteMatch<'a> {
+    let Some(uid) = invite.trimmed_uid() else {
+        return InviteMatch::Conflict;
+    };
+    let mut conflict = false;
+    for stored in events {
+        let on_target = calendar_id.is_none_or(|id| id == "primary" || stored.calendar_id == id);
+        if !on_target
+            || stored.event.status == exo_store::EventStatus::Cancelled
+            || stored.event.trimmed_uid() != Some(uid)
+        {
+            continue;
+        }
+        if invite.invites_to(&stored.event) {
+            return InviteMatch::Matched(stored);
+        }
+        conflict = true;
+    }
+    if conflict {
+        InviteMatch::Conflict
+    } else {
+        InviteMatch::Absent
     }
 }
 

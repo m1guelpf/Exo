@@ -433,11 +433,10 @@ impl CalendarChange {
                     .as_deref()
                     .map(|key| CalendarProviderKind::parse_account_key(key).1)
                     .unwrap_or_else(|| me_for(calendar));
-                for stored in events.iter_mut().filter(|stored| {
-                    on(stored, calendar)
-                        && stored.event.ical_uid.is_some()
-                        && stored.event.ical_uid == invite.ical_uid
-                }) {
+                for stored in events
+                    .iter_mut()
+                    .filter(|stored| on(stored, calendar) && invite.invites_to(&stored.event))
+                {
                     stored.event.set_my_rsvp(me, *status);
                 }
             }

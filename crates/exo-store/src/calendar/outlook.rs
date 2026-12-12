@@ -749,12 +749,7 @@ impl CalendarProvider for OutlookCalendar {
         _links: Option<&'a InviteLinks>,
     ) -> BoxFuture<'a, Result<Option<CalendarEvent>>> {
         Box::pin(async move {
-            let Some(uid) = invite
-                .ical_uid
-                .as_deref()
-                .map(str::trim)
-                .filter(|uid| !uid.is_empty())
-            else {
+            let Some(uid) = invite.trimmed_uid() else {
                 return Err(Error::EventCancelled);
             };
             let scope = Self::cal_scope(calendar_id);
@@ -782,21 +777,17 @@ impl CalendarProvider for OutlookCalendar {
             };
             match chosen {
                 Some(found) => {
-                    if status == RsvpStatus::NeedsAction {
-                        return Ok(Some(event_from_graph(found, &self.email, &cats)));
-                    }
-                    let organizer = found
-                        .organizer
-                        .as_ref()
-                        .and_then(|r| r.email_address.as_ref())
-                        .and_then(|e| e.address.as_deref());
-                    if !invite.invites_to(organizer, found.subject.as_deref()) {
+                    let event = event_from_graph(found, &self.email, &cats);
+                    if !invite.invites_to(&event) {
                         return Err(Error::InviteMismatch);
                     }
-                    let target_id = found
-                        .series_master_id
+                    if status == RsvpStatus::NeedsAction {
+                        return Ok(Some(event));
+                    }
+                    let target_id = event
+                        .recurring_event_id
                         .as_deref()
-                        .or(found.id.as_deref())
+                        .or(event.id.as_deref())
                         .unwrap_or_default();
                     self.send_rsvp(calendar_id, target_id, status).await?;
                     Ok(None)

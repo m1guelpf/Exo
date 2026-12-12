@@ -77,7 +77,7 @@ pub use pipeline::{
 };
 pub use pixels::is_read_receipt;
 pub use print::{BLOCKED_SCHEME, REMOTE_SCHEME_PREFIX, printable_body, rewrite_print_html};
-pub use remote::load_read_receipts;
+pub use remote::{load_read_receipts, read_receipt_urls};
 pub use render::{BodyAttributes, Link, Render};
 pub use sanitize::{is_valid_email, sanitize_description, sanitize_fragment, strip_ascii_prefix};
 pub use view::{

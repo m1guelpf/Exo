@@ -151,6 +151,82 @@ fn the_eye_shows_only_when_read_receipts_are_blocked() {
     );
 }
 
+#[test]
+fn changing_images_setting_mid_thread_updates_read_receipt_loading() {
+    let server = ImageServer::start();
+    let mut app = start_with_settings("images-toggle-mid-thread", &|settings| {
+        settings.remote_content_blocking = Some(RemoteContentBlocking::None);
+    });
+    let base = format!("http://127.0.0.1:{}", server.port);
+    let deliver = app.mock_url().join("__mock/deliver").expect("a URL");
+    let first: serde_json::Value = app
+        .block_on(async {
+            reqwest::Client::new()
+                .post(deliver.clone())
+                .json(&serde_json::json!({
+                    "from": "Liam O'Connell <liam.oconnell@fastmail.com>",
+                    "subject": SUBJECT,
+                    "labelIds": ["INBOX"],
+                    "html": format!("<p>First message</p><img src=\"{base}/track/open.php?u=1\" width=\"1\" height=\"1\"><img src=\"{base}/first.gif\" width=\"40\" height=\"40\">"),
+                }))
+                .send()
+                .await?
+                .error_for_status()?
+                .json()
+                .await
+        })
+        .expect("first delivered");
+    app.block_on(async {
+        reqwest::Client::new()
+            .post(deliver)
+            .json(&serde_json::json!({
+                "from": "Liam O'Connell <liam.oconnell@fastmail.com>",
+                "subject": SUBJECT,
+                "threadId": first["threadId"],
+                "labelIds": ["INBOX", "UNREAD"],
+                "html": format!("<p>Second message</p><img src=\"{base}/track/open.php?u=2\" width=\"1\" height=\"1\">"),
+            }))
+            .send()
+            .await?
+            .error_for_status()
+    })
+    .expect("second delivered");
+    app.sync();
+    while app.cursor() != SUBJECT {
+        app.key(Key::K);
+    }
+    app.key(Key::Enter);
+    assert_eq!(
+        server.paths(),
+        ["/track/open.php?u=2"],
+        "only the initially expanded message loads its receipt"
+    );
+
+    // Block tracking pixels while the thread stays open, then expand the earlier message.
+    app.mail_mut().account_mut().update_settings(|s| {
+        s.remote_content_blocking = Some(RemoteContentBlocking::ReduceTracking)
+    });
+    app.settle();
+    app.press(Key::O, Modifiers::SHIFT);
+    app.settle();
+    assert_eq!(
+        server.paths(),
+        ["/first.gif", "/track/open.php?u=2"],
+        "the newly expanded message loads its image but not its read receipt"
+    );
+
+    // Re-enabling Show all images loads the already-expanded message's receipt consistently.
+    app.mail_mut()
+        .account_mut()
+        .update_settings(|s| s.remote_content_blocking = Some(RemoteContentBlocking::None));
+    app.settle();
+    assert_eq!(
+        server.paths(),
+        ["/first.gif", "/track/open.php?u=1", "/track/open.php?u=2"],
+        "switching ReduceTracking -> None loads receipts consistently with All -> None"
+    );
+}
+
 /// The middle of the eye after `Liam O'Connell <liam.oconnell@fastmail.com>` in the full header
 /// at 1280×800.
 const EYE: egui::Pos2 = egui::pos2(617.0, 133.0);

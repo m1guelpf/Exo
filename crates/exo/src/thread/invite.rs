@@ -194,14 +194,9 @@ impl Invite {
         })
     }
 
-    /// Records `response` as my answer.
-    pub fn answer(&mut self, me: &str, response: Response) {
+    /// Records `response` as my answer, overriding the `.ics` without losing its original value.
+    pub fn answer(&mut self, _me: &str, response: Response) {
         self.saved = Some(response);
-        for (_, email, answer) in &mut self.attendees {
-            if email.eq_ignore_ascii_case(me) {
-                *answer = response;
-            }
-        }
     }
 
     /// Whether this is a guest's answer to an invitation (one attendee, not me, who answered) or a
@@ -795,6 +790,55 @@ fn rows(invite: &Invite, context: &Context) -> Vec<Row> {
             question: "",
             value: Value::AddToCalendar(invite.saved == Some(Response::NeedsAction)),
         });
+    }
+    // Show the `.ics` event title whenever the message subject doesn't already name it, so a
+    // forged or forwarded `.ics` cannot hide which event its RSVP buttons answer.
+    let summary = invite.summary.trim();
+    if !summary.is_empty()
+        && !context
+            .message
+            .subject
+            .to_lowercase()
+            .contains(&summary.to_lowercase())
+    {
+        rows.push(Row {
+            question: "Event",
+            value: Value::Text(vec![(0.0, vec![Piece::text(summary)])]),
+        });
+    }
+    // Show the `.ics` organizer whenever the message wasn't sent from that address, so the user
+    // always sees who owns the event they're answering.
+    if let Some((name, email)) = &invite.organizer {
+        let email = email.trim();
+        let matches_from = context
+            .message
+            .from
+            .as_ref()
+            .is_some_and(|from| from.email.eq_ignore_ascii_case(email));
+        if !email.is_empty() && !matches_from {
+            let name = name.trim();
+            let text = if !name.is_empty() && !name.eq_ignore_ascii_case(email) {
+                format!("{name} <{email}>")
+            } else {
+                email.to_owned()
+            };
+            let is_me = email.eq_ignore_ascii_case(context.user);
+            rows.push(Row {
+                question: "Organizer",
+                value: Value::Text(vec![(
+                    0.0,
+                    vec![Piece {
+                        text,
+                        contact: Some(Contact {
+                            name: (!name.is_empty()).then(|| name.to_owned()),
+                            email: email.to_owned(),
+                            is_me,
+                        }),
+                        ..Piece::default()
+                    }],
+                )]),
+            });
+        }
     }
     let (start, end) = invite.zoned(context.now.time_zone());
     let when = dates::invite_range(&start, &end, invite.all_day, invite.recurring);
@@ -1901,8 +1945,13 @@ mod tests {
         let now: Zoned = "2026-11-17T09:00:00[America/New_York]"
             .parse()
             .expect("valid");
-        let message = message("Invitation: Coffee with Grace");
-        let printed = printout(&invite, &context(&message, &now), Some("See you there"));
+        let mut msg = message("Invitation: Coffee with GraceDESCRIPTION-folded");
+        msg.from = Some(Contact {
+            name: Some("Grace Liu".into()),
+            email: "grace@juniperpartners.vc".into(),
+            is_me: false,
+        });
+        let printed = printout(&invite, &context(&msg, &now), Some("See you there"));
         assert_eq!(
             printed.note,
             Some(vec![Run {
@@ -1917,6 +1966,43 @@ mod tests {
         assert_eq!(
             printed.rows[1].value,
             InviteValue::When("Wednesday, November 25th, 2026 at 9:00 AM – 9:45 AM EST".into())
+        );
+    }
+
+    #[test]
+    fn mismatched_summary_and_organizer_are_shown_on_the_card() {
+        let invite = parse(ICS).expect("an event");
+        let now: Zoned = "2026-11-17T09:00:00[America/New_York]"
+            .parse()
+            .expect("valid");
+        // An email from another sender with a different subject cannot hide the `.ics` title or
+        // organizer.
+        let mut spoofed = message("Quick coffee?");
+        spoofed.from = Some(Contact {
+            name: Some("Eve".into()),
+            email: "eve@evil.example".into(),
+            is_me: false,
+        });
+        let card_rows = rows(&invite, &context(&spoofed, &now));
+        let questions: Vec<&str> = card_rows.iter().map(|row| row.question).collect();
+        assert_eq!(
+            questions,
+            ["RSVP", "Event", "Organizer", "When", "Where", "Who"]
+        );
+        let text_of = |row: &Row| match &row.value {
+            Value::Text(lines) => lines
+                .iter()
+                .flat_map(|(_, pieces)| pieces.iter().map(|p| p.text.as_str()))
+                .collect::<String>(),
+            _ => String::new(),
+        };
+        assert_eq!(
+            text_of(&card_rows[1]),
+            "Coffee with GraceDESCRIPTION-folded"
+        );
+        assert_eq!(
+            text_of(&card_rows[2]),
+            "Grace Liu <grace@juniperpartners.vc>"
         );
     }
 

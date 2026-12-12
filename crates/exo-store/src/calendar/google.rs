@@ -410,9 +410,11 @@ impl CalendarProvider for GoogleCalendar {
         links: Option<&'a InviteLinks>,
     ) -> BoxFuture<'a, Result<Option<CalendarEvent>>> {
         Box::pin(async move {
-            let uid = invite.ical_uid.clone().unwrap_or_default();
+            let Some(uid) = invite.trimmed_uid() else {
+                return Err(Error::EventCancelled);
+            };
             let query = EventsQuery {
-                ical_uid: Some(uid),
+                ical_uid: Some(uid.to_owned()),
                 show_deleted: true,
                 ..EventsQuery::default()
             };
@@ -421,17 +423,11 @@ impl CalendarProvider for GoogleCalendar {
                     client.calendar().events(calendar_id, &query)
                 })
                 .await?;
-            let found = page.items.into_iter().next();
-            let event = match found {
-                Some(event) if event.status.as_deref() == Some("cancelled") => {
+            let event = match page.items.into_iter().next().map(event_from_google) {
+                Some(event) if event.status == EventStatus::Cancelled => {
                     return Err(Error::EventCancelled);
                 }
-                Some(event)
-                    if !invite.invites_to(
-                        event.organizer.as_ref().and_then(|p| p.email.as_deref()),
-                        event.summary.as_deref(),
-                    ) =>
-                {
+                Some(event) if !invite.invites_to(&event) => {
                     return Err(Error::InviteMismatch);
                 }
                 Some(event) => event,
@@ -439,10 +435,12 @@ impl CalendarProvider for GoogleCalendar {
                 None if links.is_some() => return Err(Error::UnknownSender),
                 None => {
                     let wire_invite = event_to_google(invite);
-                    self.send(ATTEMPTS, |client| {
-                        client.calendar().import_event(calendar_id, &wire_invite)
-                    })
-                    .await?
+                    let imported = self
+                        .send(ATTEMPTS, |client| {
+                            client.calendar().import_event(calendar_id, &wire_invite)
+                        })
+                        .await?;
+                    event_from_google(imported)
                 }
             };
             let target_id = event

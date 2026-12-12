@@ -1041,6 +1041,121 @@ async fn an_answer_only_the_organizer_may_give_is_refused_as_such() {
     );
 }
 
+#[tokio::test]
+async fn a_forged_invite_with_mismatched_organizer_title_time_or_blank_uid_is_refused() {
+    let harness = Harness::start().await;
+    let wire = GoogleEvent {
+        id: Some("e0event0007".into()),
+        ical_uid: Some("e0event0007@google.com".into()),
+        summary: Some("Board meeting".into()),
+        start: Some(friday_at_google(9)),
+        end: Some(friday_at_google(10)),
+        attendees: vec![gmail::calendar::EventAttendee {
+            email: Some(ACCOUNT.into()),
+            response_status: Some("needsAction".into()),
+            ..Default::default()
+        }],
+        ..GoogleEvent::default()
+    };
+    harness
+        .gmail
+        .calendar()
+        .insert_event(ACCOUNT, &wire, None)
+        .await
+        .expect("inserts");
+    harness
+        .store
+        .sync_events(ACCOUNT, date(2026, 11, 20)..date(2026, 11, 21), &new_york())
+        .await
+        .expect("syncs");
+
+    let matching = Event {
+        ical_uid: Some("e0event0007@google.com".into()),
+        summary: Some("Board meeting".into()),
+        start: Some(friday_at(9)),
+        end: Some(friday_at(10)),
+        organizer: Some(exo_store::EventPerson {
+            email: Some(ACCOUNT.into()),
+            ..exo_store::EventPerson::default()
+        }),
+        ..Event::default()
+    };
+    let forged_cases = [
+        Event {
+            organizer: Some(exo_store::EventPerson {
+                email: Some("eve@evil.example".into()),
+                ..exo_store::EventPerson::default()
+            }),
+            ..matching.clone()
+        },
+        Event {
+            summary: Some("Coffee chat".into()),
+            ..matching.clone()
+        },
+        Event {
+            start: Some(friday_at(14)),
+            end: Some(friday_at(15)),
+            ..matching.clone()
+        },
+        Event {
+            ical_uid: Some("   ".into()),
+            ..matching
+        },
+    ];
+    for (seq, forged) in forged_cases.into_iter().enumerate() {
+        harness
+            .store
+            .queue_calendar_change(
+                (seq + 1) as u64,
+                CalendarChange::RespondToInvite {
+                    calendar: ACCOUNT.into(),
+                    account: Some(ACCOUNT.into()),
+                    invite: forged,
+                    status: RsvpStatus::Declined,
+                    thread: Some("t1".into()),
+                    links: None,
+                },
+                None,
+            )
+            .await
+            .expect("queues");
+        // Even before flushing, the forged invite must not optimistically mutate the cached event.
+        let cached = friday(&harness)
+            .await
+            .into_iter()
+            .find(|s| s.event.id.as_deref() == Some("e0event0007"))
+            .expect("cached event");
+        assert_eq!(
+            cached.event.my_rsvp(ACCOUNT),
+            Some(RsvpStatus::NeedsAction),
+            "case {seq}: optimistic cache must not mutate on forged invite"
+        );
+        let outcomes = flush(&harness).await;
+        assert!(
+            matches!(
+                &outcomes[..],
+                [CalendarOutcome::Refused {
+                    refusal: Refusal::Gone,
+                    ..
+                }]
+            ),
+            "case {seq}: expected Refusal::Gone, got {outcomes:?}"
+        );
+    }
+    let remote = harness
+        .gmail
+        .calendar()
+        .event(ACCOUNT, "e0event0007")
+        .await
+        .expect("still exists");
+    let status = remote
+        .attendees
+        .iter()
+        .find(|a| a.email.as_deref() == Some(ACCOUNT))
+        .and_then(|a| a.response_status.as_deref());
+    assert_eq!(status, Some("needsAction"));
+}
+
 /// Another Google account of the user's, signed in for its calendars (mock-servers gives it a
 /// primary calendar of its own and the holidays calendar).
 const PERSONAL: &str = "maya.lin@example.com";
