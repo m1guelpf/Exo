@@ -187,7 +187,11 @@ async fn gmail_finds_what_the_window_left_out() {
         local.results.len(),
         gmail.len()
     );
-    let cutoff = jiff::Timestamp::now().as_millisecond() - WINDOW_MS;
+    let cutoff = mock_servers::Config::default()
+        .now
+        .timestamp()
+        .as_millisecond()
+        - WINDOW_MS;
     while !session.gmail_done() {
         let page = harness.store.search_gmail(&session).await.expect("gmail");
         session.add_gmail(page);
