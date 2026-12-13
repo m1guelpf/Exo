@@ -212,6 +212,8 @@ pub(crate) struct Inner {
     /// [`Options::draft_pace`] and [`Options::draft_files_pace`].
     pub draft_pace: Duration,
     pub draft_files_pace: Duration,
+    /// [`Options::backfill_now`], anchoring All Mail's backfill window when set.
+    pub backfill_now: Option<jiff::Timestamp>,
 }
 
 /// Tuning knobs. The defaults are what the app runs with on Gmail: the backoff, Gmail's quota, the
@@ -232,6 +234,10 @@ pub struct Options {
     pub draft_pace: Duration,
     /// [`draft_pace`](Self::draft_pace) for a draft with files, which every write uploads again.
     pub draft_files_pace: Duration,
+    /// Reference time for All Mail's backfill window (`None` uses the wall clock). Tests on a
+    /// mock mailbox with a fixed clock pin this to the mock's `now` so the window doesn't drift
+    /// with today's calendar date.
+    pub backfill_now: Option<jiff::Timestamp>,
 }
 
 impl Default for Options {
@@ -242,6 +248,7 @@ impl Default for Options {
             debounce: Debounce::default(),
             draft_pace: Duration::from_secs(5),
             draft_files_pace: Duration::from_secs(30),
+            backfill_now: None,
         }
     }
 }
@@ -386,6 +393,7 @@ impl Store {
                 backoff: options.backoff,
                 draft_pace: options.draft_pace,
                 draft_files_pace: options.draft_files_pace,
+                backfill_now: options.backfill_now,
             }),
         })
     }

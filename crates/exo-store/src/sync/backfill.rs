@@ -150,9 +150,10 @@ impl Inner {
                     })
                 });
         }
+        let now = self.backfill_now.unwrap_or_else(Timestamp::now);
         if cursor
             .as_ref()
-            .is_some_and(|cursor| finished(cursor, limit))
+            .is_some_and(|cursor| finished(cursor, limit, now))
         {
             return Ok(Page {
                 listed: 0,
@@ -212,7 +213,7 @@ impl Inner {
         Ok(Page {
             listed: ids.len(),
             seen: updated.seen,
-            more: !finished(&updated, limit),
+            more: !finished(&updated, limit, now),
         })
     }
 }
@@ -358,13 +359,13 @@ fn passes(splits: &[&str], on_screen: Option<&ListId>) -> Vec<(ListId, Limit)> {
     passes
 }
 
-fn finished(cursor: &ListCursor, limit: Limit) -> bool {
+fn finished(cursor: &ListCursor, limit: Limit, now: Timestamp) -> bool {
     cursor.complete
         || match limit {
             Limit::None => false,
             Limit::Window(window) => cursor
                 .min_sort
-                .is_some_and(|oldest| oldest < Timestamp::now().as_millisecond() - window),
+                .is_some_and(|oldest| oldest < now.as_millisecond() - window),
             Limit::Cap(cap) => cursor.seen >= cap,
         }
 }
@@ -417,5 +418,21 @@ mod tests {
             order(None),
             "lists without a pass don't change the round"
         );
+    }
+
+    #[test]
+    fn window_limit_uses_reference_time() {
+        let now: Timestamp = "2026-11-17T14:00:00Z".parse().expect("ts");
+        let cursor = |oldest_ms: i64| ListCursor {
+            id: ListId::All.key().to_owned(),
+            page_token: Some("next".into()),
+            min_sort: Some(oldest_ms),
+            complete: false,
+            seen: 10,
+            before: None,
+        };
+        let cutoff = now.as_millisecond() - WINDOW_MS;
+        assert!(!finished(&cursor(cutoff), Limit::Window(WINDOW_MS), now));
+        assert!(finished(&cursor(cutoff - 1), Limit::Window(WINDOW_MS), now));
     }
 }
