@@ -14,7 +14,7 @@ It talks to Gmail/Outlook/iCloud directly (no third-party servers!) and uses nat
 1. Download the `.dmg` from the [latest release](https://github.com/m1guelpf/Exo/releases/latest).
 2. Open it and drag Exo into Applications.
 
-You'll need to create your own Google sign-in client to use Exo with Gmail. See below on how to do that (it's free and takes only a minute). Outlook works out of the box, and iCloud Mail needs an [app-specific password](https://support.apple.com/102654).
+You'll need to create your own Google sign-in client to use Exo with Gmail. See below on how to do that (it's free and takes only a minute). Outlook works out of the box, and iCloud needs an [app-specific password](https://support.apple.com/102654) for its mail, calendars and contacts.
 
 ### Setting up your Google client
 

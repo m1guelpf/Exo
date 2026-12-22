@@ -1,5 +1,5 @@
 //! The calendar cache: the user's calendar list and the events of the days the calendar has
-//! shown, fetched from Google Calendar or Microsoft Graph a window at a time.
+//! shown, fetched from Google Calendar, Microsoft Graph or iCloud a window at a time.
 //!
 //! Each account's calendar backend sits behind [`provider::CalendarProvider`]. Changes to events
 //! wait in their own persistent queue until the provider has them, and every read overlays them
@@ -40,11 +40,13 @@ use crate::error::{Error, Result};
 use crate::store::Store;
 
 pub(crate) mod google;
+pub(crate) mod icloud;
 pub(crate) mod model;
 pub(crate) mod outbox;
 pub(crate) mod outlook;
 pub(crate) mod provider;
 pub(crate) mod recurrence;
+mod rules;
 pub(crate) mod serde_compat;
 
 use self::google::GoogleCalendar;

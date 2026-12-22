@@ -1,16 +1,19 @@
-//! iCloud Mail behind the seam: IMAP and SMTP, through [`Mail`], read as the store's rows.
+//! iCloud behind the seam: mail over IMAP and SMTP, through [`Mail`], read as the store's rows,
+//! and contacts over `CardDAV`. Its calendars are [`crate::calendar::icloud`].
 //!
 //! IMAP numbers messages by folder and keeps no conversations or history, so the account has an
 //! index beside its store ([`index`]) that gives messages their ids and says what changed. The
 //! mailbox is the truth: the index is made from it, and made again when it's lost.
 //!
-//! Apple has no API for other apps to read an account's rules, automatic reply or contact photos
-//! with an app-specific password, so those are [`Error::Unsupported`] or empty.
+//! Apple has no API for other apps to read an account's rules or automatic reply with an
+//! app-specific password, so those are [`Error::Unsupported`].
 
 mod calls;
+mod contacts;
 mod drafts;
 mod fetch;
 mod folders;
+mod identity;
 mod index;
 mod parse;
 mod refresh;
@@ -24,14 +27,14 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use futures::future::BoxFuture;
+use icloud::Dav;
 use jiff::Timestamp;
 use tokio::sync::{Mutex, watch};
 
-pub(crate) use self::calls::GONE;
 use self::calls::Mail;
-use self::fetch::Depth;
-use self::folders::{Folders, Role};
-use self::index::{Filter, Index};
+pub(crate) use self::calls::{GONE, classify};
+use self::folders::Folders;
+use self::index::Index;
 use self::refresh::Rotation;
 use self::search::Searched;
 use super::{
@@ -41,25 +44,23 @@ use super::{
 use crate::api::Failure;
 use crate::bulk::{SenderRule, SenderRuleUndo};
 use crate::connection::{Connection, Debounce, Outage};
-use crate::contacts::{ContactList, PhotoMetadata, ProviderContacts};
-use crate::db::Mailbox;
+use crate::contacts::{PhotoMetadata, ProviderContacts};
 use crate::drafts::SendFailure;
 use crate::error::{Error, ProviderError, Result};
 use crate::ids::ThreadId;
-use crate::model::Alias;
+use crate::model::Label;
 use crate::mutation::Step;
 use crate::out_of_office::AutoReply;
 use crate::query::{LabelIndex, SearchQuery};
 use crate::quota::Lane;
-use crate::sync::ATTEMPTS;
 use crate::view::Router;
-
-/// The domains of Apple's addresses. A name is the same person's at each.
-const DOMAINS: [&str; 3] = ["icloud.com", "me.com", "mac.com"];
 
 /// An iCloud Mail account.
 pub(crate) struct ICloud {
     mail: Mail,
+    /// The account's calendars, which say what addresses it has.
+    calendar: Arc<Dav>,
+    contacts: Dav,
     index: Index,
     /// The mailbox's folders, once read.
     folders: RwLock<Option<Arc<Folders>>>,
@@ -76,16 +77,19 @@ pub(crate) struct ICloud {
 }
 
 impl ICloud {
-    /// The account `client` is signed in to, with its index at `index`, for a store in `dir`
-    /// whose outages end as `debounce` says.
+    /// The account `client` is signed in to, whose calendars are `calendar`, with its index at
+    /// `index`, for a store in `dir` whose outages end as `debounce` says.
     pub fn new(
         client: icloud::Client,
+        calendar: Arc<Dav>,
         base: Duration,
         debounce: Debounce,
         dir: &Path,
         index: &Path,
     ) -> Result<Self> {
         Ok(Self {
+            contacts: client.dav(icloud::Kind::Contacts),
+            calendar,
             mail: Mail::new(client, base, debounce, dir),
             index: Index::open(index).map_err(|error| Error::Io {
                 path: index.to_owned(),
@@ -108,58 +112,6 @@ impl ICloud {
                 |mut session| async move { session.noop().await },
             )
             .await
-    }
-
-    /// Who the account is: its address at each of Apple's domains, and the name on the last
-    /// message it sent, since iCloud has no other to give.
-    async fn whoami(&self) -> Result<Account> {
-        let email = self.mail.email().to_owned();
-        let mut addresses = vec![email.to_lowercase()];
-        if let Some((name, domain)) = email.to_lowercase().split_once('@')
-            && DOMAINS.contains(&domain)
-        {
-            addresses.extend(
-                DOMAINS
-                    .iter()
-                    .filter(|other| **other != domain)
-                    .map(|other| format!("{name}@{other}")),
-            );
-        }
-        let folders = self.folders().await?;
-        let sent = Filter {
-            folders: folders
-                .folder(Role::Sent)
-                .map(str::to_owned)
-                .into_iter()
-                .collect(),
-            flag: None,
-        };
-        let newest = self
-            .index
-            .page(&sent, (i64::MAX, i64::MAX), 1)
-            .map_err(Failure::from)?;
-        let name = self
-            .read(&newest, Depth::Headers, Lane::Show, ATTEMPTS)
-            .await?
-            .first()
-            .and_then(|(_, raw)| {
-                let headers = parse::headers(&raw.header);
-                let from = parse::value(&headers, "From").map(Mailbox::parse_list)?;
-                from.into_iter().next()?.name
-            })
-            .filter(|name| !name.trim().is_empty());
-        Ok(Account {
-            addresses,
-            name: name.clone(),
-            aliases: vec![Alias {
-                email,
-                name,
-                signature: None,
-                default: true,
-                primary: true,
-                active: true,
-            }],
-        })
     }
 }
 
@@ -186,6 +138,10 @@ impl Provider for ICloud {
 
     fn labels(&self) -> BoxFuture<'_, Result<Labels>> {
         Box::pin(self.labels())
+    }
+
+    fn create_label<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Label>> {
+        Box::pin(self.create_folder(name))
     }
 
     fn account(&self) -> BoxFuture<'_, Result<Account>> {
@@ -301,26 +257,18 @@ impl Provider for ICloud {
     fn sync_contacts<'a>(
         &'a self,
         _account: &'a str,
-        _kept: Option<&'a ProviderContacts>,
+        kept: Option<&'a ProviderContacts>,
         listed: Timestamp,
     ) -> BoxFuture<'a, Result<(ProviderContacts, bool)>> {
-        Box::pin(async move {
-            let none = ProviderContacts {
-                listed,
-                saved: ContactList::default(),
-                directory: ContactList::default(),
-                other: ContactList::default(),
-            };
-            Ok((none, true))
-        })
+        Box::pin(async move { Ok(self.sync_contacts(kept, listed).await) })
     }
 
     fn my_photo_metadata(&self) -> BoxFuture<'_, Result<Option<PhotoMetadata>>> {
         Box::pin(async { Ok(None) })
     }
 
-    fn contact_photo<'a>(&'a self, _locator: &'a str) -> BoxFuture<'a, Result<Option<Vec<u8>>>> {
-        Box::pin(async { Ok(None) })
+    fn contact_photo<'a>(&'a self, locator: &'a str) -> BoxFuture<'a, Result<Option<Vec<u8>>>> {
+        Box::pin(self.contact_photo(locator))
     }
 
     fn apply<'a>(&'a self, thread: &'a str, step: &'a Step) -> BoxFuture<'a, Result<(), Failure>> {

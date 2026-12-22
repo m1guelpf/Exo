@@ -1,10 +1,10 @@
-//! `mock-servers`: serves the mock Google APIs, Microsoft Graph and iCloud Mail.
+//! `mock-servers`: serves the mock Google APIs, Microsoft Graph and iCloud.
 
 use anyhow::Context;
 use clap::Parser;
 
 /// Mock Google APIs (Gmail, Calendar, People, OAuth) with a deterministic fixture mailbox, also
-/// served as Microsoft Graph, and as iCloud Mail on the two ports after it.
+/// served as Microsoft Graph, and as iCloud on the three ports after it.
 #[derive(Debug, Parser)]
 struct Args {
     /// Port to listen on.
@@ -74,17 +74,17 @@ async fn main() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind((args.host.as_str(), args.port))
         .await
         .with_context(|| format!("binding {}:{}", args.host, args.port))?;
-    // iCloud Mail is on the next two ports.
-    let mut imap = listener.local_addr()?;
-    let mut smtp = imap;
-    imap.set_port(imap.port() + 1);
-    smtp.set_port(smtp.port() + 2);
-    let _mail =
-        mock_servers::ICloudServer::start_at(&config, mock_servers::Extensions::All, imap, smtp)
+    // iCloud is on the next three ports.
+    let first = listener.local_addr()?;
+    let after = |offset| std::net::SocketAddr::new(first.ip(), first.port() + offset);
+    let ports = [after(1), after(2), after(3)];
+    let _icloud =
+        mock_servers::ICloudServer::start_at(&config, mock_servers::Extensions::All, ports)
             .await
-            .with_context(|| format!("binding {imap} and {smtp}"))?;
+            .with_context(|| format!("binding {ports:?}"))?;
+    let [imap, smtp, dav] = ports;
     log::info!(
-        "iCloud Mail on {imap} (IMAP) and {smtp} (SMTP); password: {}",
+        "iCloud on {imap} (IMAP), {smtp} (SMTP) and {dav} (calendars, contacts); password: {}",
         mock_servers::ICLOUD_PASSWORD
     );
     log::info!(

@@ -333,6 +333,35 @@ impl ICloud {
             .collect())
     }
 
+    /// Header `field` of each of `messages`, as a header block, leaving out those that are gone.
+    pub(super) async fn header_fields(
+        &self,
+        messages: &[Indexed],
+        field: &str,
+        lane: Lane,
+        attempts: u32,
+    ) -> Result<Vec<Vec<u8>>, Failure> {
+        let items = format!("UID BODY.PEEK[HEADER.FIELDS ({field})]");
+        let mut read: HashMap<i64, Vec<u8>> = HashMap::with_capacity(messages.len());
+        for (folder, uids) in by_folder(messages) {
+            for fetched in self
+                .sections(&folder, &uids, &items, lane, attempts)
+                .await?
+            {
+                let row = messages
+                    .iter()
+                    .find(|message| message.folder == folder && message.uid == fetched.uid);
+                if let (Some(row), Some(block)) = (row, fetched.section("HEADER.FIELDS")) {
+                    read.insert(row.row, block.to_vec());
+                }
+            }
+        }
+        Ok(messages
+            .iter()
+            .filter_map(|message| read.remove(&message.row))
+            .collect())
+    }
+
     /// Fetches `items` of messages `uids` of `folder`.
     async fn sections(
         &self,

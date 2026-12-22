@@ -23,7 +23,8 @@ use super::folders::{Folders, Role};
 use super::index::{Headers, Indexed, Known, Listed, by_folder};
 use super::parse;
 use crate::api::Failure;
-use crate::error::Result;
+use crate::error::{ProviderError, Result};
+use crate::model::Label;
 use crate::provider::{Changes, Cursors, Labels};
 use crate::quota::Lane;
 use crate::sync::ATTEMPTS;
@@ -106,6 +107,32 @@ impl ICloud {
             Some(folders) => Ok(folders),
             None => self.load(Lane::Show).await,
         }
+    }
+
+    /// Makes the user's folder `title`, whose levels `/` separates, and returns its label.
+    pub(super) async fn create_folder(&self, title: &str) -> Result<Label> {
+        let title = title.trim();
+        let named = self
+            .mail
+            .call(Lane::Act, ATTEMPTS, |mut session| async move {
+                let delimiter = session
+                    .folders()
+                    .await?
+                    .iter()
+                    .find_map(|folder| folder.delimiter)
+                    .unwrap_or('/');
+                session
+                    .create_titled(&title.replace('/', &delimiter.to_string()))
+                    .await
+            })
+            .await?;
+        let folders = self.load(Lane::Act).await?;
+        folders.user_label(&named).ok_or_else(|| {
+            Failure::Permanent(ProviderError::ICloud(icloud::Error::Protocol(format!(
+                "{title} was made and isn't listed"
+            ))))
+            .into()
+        })
     }
 
     /// The account's labels, read again.

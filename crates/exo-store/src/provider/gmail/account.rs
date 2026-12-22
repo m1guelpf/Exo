@@ -22,6 +22,28 @@ impl Gmail {
         Ok(cursors_at(profile.history_id.unwrap_or_default()))
     }
 
+    /// Creates the user label `name`, shown in Gmail's label and message lists.
+    pub(super) async fn create_label(&self, name: &str) -> Result<Label> {
+        let request = gmail::Label {
+            name: Some(name.to_owned()),
+            label_list_visibility: Some(LabelListVisibility::LabelShow),
+            message_list_visibility: Some(MessageListVisibility::Show),
+            ..gmail::Label::default()
+        };
+        let created = self
+            .api
+            .call(Lane::Act, 3, |gmail| gmail.create_label(&request))
+            .await?;
+        Ok(Label {
+            id: created.id.unwrap_or_default(),
+            name: created.name.unwrap_or_else(|| name.to_owned()),
+            kind: LabelKind::User,
+            text_color: None,
+            background_color: None,
+            hidden: false,
+        })
+    }
+
     /// The account's labels, creating Exo's hidden ones first if they're missing.
     pub(super) async fn labels(&self) -> Result<Labels> {
         let named = |labels: &[gmail::Label], name: &str| {

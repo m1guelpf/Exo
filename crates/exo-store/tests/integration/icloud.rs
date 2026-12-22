@@ -741,3 +741,206 @@ async fn a_store_opened_again_only_asks_for_what_changed() {
         "{commands:?}"
     );
 }
+
+#[tokio::test]
+async fn a_new_folder_takes_a_conversation() {
+    let mail = Mail::synced(Extensions::All).await;
+    let label = mail
+        .store
+        .create_label("Reçus 2026")
+        .await
+        .expect("creates");
+    assert_eq!(label.name, "Reçus 2026");
+    // IMAP writes names its own way.
+    assert!(mail.server.folders().contains(&"Re&AOc-us 2026".to_owned()));
+    let thread = mail.inbox_thread(false).await;
+    mail.apply(
+        &thread.id,
+        Mutation::Move {
+            to: label.id.clone(),
+            from: Some("INBOX".into()),
+        },
+    )
+    .await;
+    let places = mail.places(&of(&thread));
+    assert!(
+        places
+            .values()
+            .all(|(folder, _)| folder == "Re&AOc-us 2026")
+    );
+    mail.sync().await;
+    assert!(
+        mail.threads(&ListId::Label(label.id))
+            .await
+            .contains(&thread.id)
+    );
+    // One by that name is there already.
+    assert!(mail.store.create_label("Reçus 2026").await.is_err());
+}
+
+/// The addresses the account has, primary first.
+async fn addresses(store: &Store) -> Vec<String> {
+    let aliases = store.aliases().await.expect("reads");
+    aliases.into_iter().map(|alias| alias.email).collect()
+}
+
+#[tokio::test]
+async fn a_domain_of_the_accounts_own_sends_and_receives() {
+    let server = ICloudServer::start(&Config::default(), Extensions::All)
+        .await
+        .expect("mock starts");
+    // One that iCloud lists, one that shows only by the mail it got, and one it can't send from.
+    server.add_address("maya@lovelace.example", true);
+    server.add_address("hello@studio.example", false);
+    let delivered = |to: &str, id: &str| {
+        let mut raw = format!("Original-recipient: rfc822;{to}\r\n").into_bytes();
+        raw.extend(letter(id, "Hello there", None, "Hi"));
+        raw
+    };
+    for (to, id) in [
+        ("hello@studio.example", "one@example.com"),
+        ("list@elsewhere.example", "two@example.com"),
+    ] {
+        server.deliver("INBOX", &delivered(to, id), &[], now());
+    }
+    let dir = TempDir::new();
+    let store = open(&server, &dir).await;
+    let mail = Mail { server, dir, store };
+    mail.sync().await;
+    mail.sync().await;
+    assert_eq!(
+        addresses(&mail.store).await,
+        [ADDRESS, "maya@lovelace.example", "hello@studio.example"]
+    );
+
+    // Sending as it is sending from it, to iCloud and to whom it's to.
+    let id = "draft00000000000009";
+    let mut draft = draft(id, "From my domain", "Hi", None);
+    let own = "maya@lovelace.example";
+    draft.raw = draft.raw.replace(ADDRESS, own);
+    draft.record.from = Some(Address {
+        name: Some("Maya Okafor".into()),
+        email: own.into(),
+    });
+    draft.record.to = vec![Address {
+        name: None,
+        email: "hello@studio.example".into(),
+    }];
+    draft.raw = draft.raw.replace("ann@example.com", "hello@studio.example");
+    mail.save(draft).await;
+    mail.store.push_drafts().await.expect("pushes");
+    mail.store
+        .send_draft(id, Timestamp::now())
+        .await
+        .expect("sends now");
+    let sent = mail.store.push_drafts().await.expect("pushes").sent;
+    assert_eq!(sent.len(), 1);
+    let went = &mail.server.sent()[0];
+    assert_eq!(went.from, own);
+    assert_eq!(went.to, ["hello@studio.example"]);
+    let text = String::from_utf8_lossy(&went.raw).into_owned();
+    assert!(text.contains(&format!("<{own}>")), "{text}");
+
+    // What came back is from the account itself.
+    mail.sync().await;
+    assert_eq!(mail.titled("INBOX", "From my domain").len(), 1);
+    let detail = mail.detail(&sent[0].thread).await;
+    assert!(
+        detail
+            .messages
+            .iter()
+            .any(|message| message.labels.iter().any(|label| label == "INBOX"))
+    );
+}
+
+#[tokio::test]
+async fn each_address_goes_by_the_name_it_last_sent_with() {
+    let mail = Mail::start(Extensions::All).await;
+    for (email, listed) in [("maya@lovelace.example", true), ("hi@studio.example", true)] {
+        mail.server.add_address(email, listed);
+    }
+    let later = |minutes| now() + jiff::Span::new().minutes(minutes);
+    // The newest of all has no name.
+    for (from, at) in [
+        ("Maya of Lovelace <maya@lovelace.example>", 1),
+        ("Maya O <maya@brightmoor.co>", 2),
+        ("maya@brightmoor.co", 3),
+    ] {
+        let raw = format!(
+            "From: {from}\r\nTo: ann@example.com\r\nSubject: Hi\r\nMessage-ID: <{at}@x.example>\r\n\r\nHi\r\n"
+        );
+        mail.server
+            .deliver("Sent Messages", raw.as_bytes(), &["\\Seen"], later(at));
+    }
+    mail.sync().await;
+    let names: Vec<_> = mail.store.aliases().await.expect("reads");
+    let names: Vec<_> = names
+        .iter()
+        .map(|alias| (alias.email.as_str(), alias.name.as_deref()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            (ADDRESS, Some("Maya O")),
+            ("maya@lovelace.example", Some("Maya of Lovelace")),
+            ("hi@studio.example", Some("Maya O")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_address_icloud_will_not_send_from_is_no_alias() {
+    let mail = Mail::synced(Extensions::All).await;
+    assert_eq!(addresses(&mail.store).await, [ADDRESS]);
+    // One added since is there after the account is read again.
+    mail.server.add_address("maya@lovelace.example", true);
+    let store = open(&mail.server, &TempDir::new()).await;
+    store.sync().await.expect("syncs");
+    assert_eq!(addresses(&store).await, [ADDRESS, "maya@lovelace.example"]);
+}
+
+#[tokio::test]
+async fn contacts_come_from_icloud_and_only_changes_are_read_again() {
+    let mail = Mail::start(Extensions::All).await;
+    let (contacts, complete) = mail.store.sync_contacts().await.expect("syncs");
+    assert!(complete);
+    let known = mail.server.files("card").len();
+    assert!(known > 3 && contacts.saved.contacts.len() >= known);
+
+    mail.server.take_commands();
+    let photo = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    let card = format!(
+        "BEGIN:VCARD\r\nVERSION:3.0\r\nN:Lee;Ann;;;\r\nFN:Ann Lee\r\nORG:Lee & Co;Sales\r\n\
+         TITLE:Owner\r\nitem1.EMAIL;type=INTERNET;type=pref:ann@lee.example\r\n\
+         EMAIL;type=HOME:ann@home.example\r\nPHOTO;ENCODING=b;TYPE=PNG:{photo}\r\nEND:VCARD\r\n"
+    );
+    mail.server.put_file("card", "ann.vcf", &card);
+    let (contacts, _) = mail.store.sync_contacts().await.expect("syncs");
+    let found: Vec<_> = contacts
+        .saved
+        .contacts
+        .iter()
+        .filter(|contact| contact.name.as_deref() == Some("Ann Lee"))
+        .collect();
+    let emails: Vec<&str> = found.iter().map(|found| found.email.as_str()).collect();
+    assert_eq!(emails, ["ann@lee.example", "ann@home.example"]);
+    assert_eq!(found[0].company.as_deref(), Some("Lee & Co"));
+    assert_eq!(found[0].title.as_deref(), Some("Owner"));
+    let locator = found[0].photo.clone().expect("a photo");
+    let bytes = mail.store.contact_photo(&locator).await.expect("reads");
+    assert!(bytes.is_some_and(|bytes| bytes.starts_with(b"\x89PNG")));
+
+    mail.server.delete_file("card", "ann.vcf");
+    let (contacts, _) = mail.store.sync_contacts().await.expect("syncs");
+    assert!(
+        contacts
+            .saved
+            .contacts
+            .iter()
+            .all(|contact| contact.name.as_deref() != Some("Ann Lee"))
+    );
+    assert_eq!(
+        mail.store.contact_photo(&locator).await.expect("reads"),
+        None
+    );
+}

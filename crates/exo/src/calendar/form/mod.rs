@@ -17,6 +17,7 @@ pub use values::{
 };
 
 use egui::{Color32, Pos2, Rect, Stroke, Ui, Vec2, pos2, vec2};
+use exo_store::CalendarProviderKind;
 use exo_ui::{Family, Font, KeyTooltip, TextStyle};
 use jiff::{ToSpan, Zoned, civil::Weekday};
 
@@ -105,6 +106,8 @@ pub struct EventForm {
     /// About's editor, and its height as last laid out.
     about: exo_editor::Editor,
     about_height: f32,
+    /// Whether the calendar has a meeting link to add, or the event one to show.
+    meeting_row: bool,
     /// The place highlighted under Where, and whether Escape closed its list (until the text
     /// changes).
     place: Option<usize>,
@@ -235,6 +238,7 @@ impl EventForm {
             when_edit: WhenEdit::default(),
             about,
             about_height: ABOUT_TEXT.style.line_height,
+            meeting_row: true,
             place: None,
             places_closed: false,
             calendar_input: String::new(),
@@ -448,11 +452,11 @@ impl EventForm {
             HEADER_TOP_MODAL
         } + TITLE_HEIGHT
             + HEADER_BOTTOM;
-        let rows: f32 = Field::rows(self.mode)
-            .iter()
-            .map(|field| self.row_height(*field, pane) - field.pulled_up())
+        let rows: f32 = self
+            .rows()
+            .map(|field| self.row_height(field, pane) - field.pulled_up())
             .sum::<f32>()
-            + ROW_GAP * (Field::rows(self.mode).len() - 1) as f32;
+            + ROW_GAP * (self.rows().count() - 1) as f32;
         header + BODY_TOP + rows + if pane { 0.0 } else { BODY_BOTTOM }
     }
 
@@ -478,6 +482,7 @@ impl EventForm {
     /// Paints the form's header and rows in `rect` (`pane` in the right pane).
     pub fn show(&mut self, ui: &mut Ui, rect: Rect, shown: &Shown<'_>, pane: bool) {
         self.when.list_bottom = None;
+        self.fit_meeting_row(shown.calendars);
         let ctx = ui.ctx().clone();
         let palette = exo_ui::palette(&ctx);
         // A new area's first pass sizes it with its widgets disabled, which drops their focus.
@@ -517,7 +522,7 @@ impl EventForm {
             focused = Some(Field::Title);
         }
         if title.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
-            self.focus = Some(Field::rows(self.mode)[0]);
+            self.focus = self.rows().next();
         }
         let header_bottom = top + TITLE_HEIGHT + HEADER_BOTTOM;
 
@@ -546,7 +551,7 @@ impl EventForm {
             .intersect(body.with_max_y(body.bottom() + 1.0));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body));
         child.set_clip_rect(clip);
-        for &field in Field::rows(self.mode) {
+        for field in self.rows().collect::<Vec<_>>() {
             y -= field.pulled_up();
             let height = self.row_height(field, pane);
             let row = Rect::from_min_max(
@@ -783,12 +788,14 @@ impl EventForm {
         {
             return calendar.available_meetings();
         }
-        if self.edited.as_ref().is_some_and(|edited| {
-            edited.event.provider == exo_store::CalendarProviderKind::Microsoft
-        }) {
-            vec![(Meeting::NewTeams, "Microsoft Teams")]
-        } else {
-            vec![(Meeting::NewMeet, "Google Meet")]
+        match self.edited.as_ref().map(|edited| edited.event.provider) {
+            Some(CalendarProviderKind::Microsoft) => {
+                vec![(Meeting::NewTeams, "Microsoft Teams")]
+            }
+            Some(CalendarProviderKind::ICloud) => Vec::new(),
+            Some(CalendarProviderKind::Google) | None => {
+                vec![(Meeting::NewMeet, "Google Meet")]
+            }
         }
     }
 
@@ -808,7 +815,7 @@ impl EventForm {
                     .find(|calendar| calendar.id == self.values.calendar)
                     .map(|calendar| calendar.provider)
             })
-            == Some(exo_store::CalendarProviderKind::Microsoft);
+            == Some(CalendarProviderKind::Microsoft);
         !is_outlook
     }
 
@@ -831,12 +838,24 @@ impl EventForm {
         Some(url.to_string())
     }
 
+    /// The fields the form shows under the title, in order.
+    fn rows(&self) -> impl Iterator<Item = Field> + use<> {
+        let meeting = self.meeting_row;
+        Field::rows(self.mode)
+            .iter()
+            .copied()
+            .filter(move |field| meeting || *field != Field::Meeting)
+    }
+
+    /// Leaves the meeting row out where it could only say there's no link, as on iCloud, which
+    /// makes none.
+    pub(in crate::calendar) fn fit_meeting_row(&mut self, calendars: &[CalendarOption]) {
+        self.meeting_row =
+            self.values.meeting != Meeting::None || !self.available_meetings(calendars).is_empty();
+    }
+
     /// The field after `field` in the mode's order.
     pub(super) fn next(&self, field: Field) -> Option<Field> {
-        let rows = Field::rows(self.mode);
-        rows.iter()
-            .position(|row| *row == field)
-            .and_then(|at| rows.get(at + 1))
-            .copied()
+        self.rows().skip_while(|row| *row != field).nth(1)
     }
 }

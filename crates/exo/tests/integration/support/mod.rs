@@ -44,7 +44,7 @@ pub struct Fixture {
 enum Service {
     Google,
     Microsoft,
-    ICloud(icloud::Endpoints),
+    ICloud(Box<icloud::Endpoints>),
 }
 
 /// The running app's harness. [`Fixture::relaunch`] empties it to quit the app before the next one
@@ -184,7 +184,7 @@ pub fn start_icloud(name: &str) -> Fixture {
             mock_servers::Extensions::All,
         ))
         .expect("iCloud starts");
-    let service = Service::ICloud(server.endpoints());
+    let service = Service::ICloud(Box::new(server.endpoints()));
     start_with(
         name,
         config,
@@ -288,7 +288,7 @@ fn credentials(endpoints: &gmail::Endpoints, service: &Service) -> Credentials {
         },
         Service::ICloud(endpoints) => Credentials::ICloud {
             email: ACCOUNT.into(),
-            endpoints: endpoints.clone(),
+            endpoints: endpoints.as_ref().clone(),
             passwords: std::sync::Arc::new(icloud::StaticPassword(
                 mock_servers::ICLOUD_PASSWORD.into(),
             )),

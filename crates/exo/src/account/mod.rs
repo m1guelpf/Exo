@@ -356,7 +356,7 @@ fn calendar_remote(
 ) -> exo_store::CalendarRemote {
     let (provider, email) = exo_auth::Account::parse_key(key);
     match provider {
-        // A calendar account is never an iCloud one (`exo_auth::Error::NoCalendars`).
+        // An iCloud account is only ever the mail account (`exo_auth::Error::NoCalendars`).
         exo_auth::Provider::Google | exo_auth::Provider::ICloud => {
             exo_store::CalendarRemote::gmail(email, auth.endpoints().clone(), tokens)
         }

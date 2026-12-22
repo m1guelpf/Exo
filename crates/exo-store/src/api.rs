@@ -68,6 +68,7 @@ impl Failure {
             }
             Self::Permanent(ProviderError::ICloud(error)) => {
                 error.code() == Some(crate::provider::icloud::GONE)
+                    || matches!(error.status(), Some(404 | 410))
             }
             _ => false,
         }

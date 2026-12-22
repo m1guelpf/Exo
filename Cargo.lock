@@ -3552,9 +3552,12 @@ dependencies = [
  "base64 0.22.1",
  "jiff",
  "log",
+ "reqwest",
+ "roxmltree 0.21.2",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
+ "url",
  "webpki-roots",
 ]
 

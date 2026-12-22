@@ -154,9 +154,6 @@ pub(crate) struct Inner {
     pub db: Db,
     /// The account's mail provider, which every mail call goes through.
     pub mail: Arc<dyn Provider>,
-    /// The same provider as Gmail, for Gmail-only operations (`create_label` and Gmail-only
-    /// internal helpers). `None` for non-Gmail accounts.
-    gmail: Option<Arc<Gmail>>,
     /// What the account's files are named by: its email for Gmail, `"microsoft {email}"` for
     /// Outlook.
     pub account: String,
@@ -328,14 +325,13 @@ impl Store {
         let splits = load_splits(&mut db).await?;
         let (_, primary_email) =
             crate::calendar::model::CalendarProviderKind::parse_account_key(account);
-        let (mail, gmail, primary_calendar): (
+        let (mail, calendar): (
             Arc<dyn Provider>,
-            _,
-            Option<Arc<dyn crate::calendar::provider::CalendarProvider>>,
+            Arc<dyn crate::calendar::provider::CalendarProvider>,
         ) = match remote {
             Remote::Gmail { endpoints, tokens } => {
                 let client = Client::new(endpoints, tokens);
-                let gmail = Arc::new(Gmail {
+                let mail: Arc<dyn Provider> = Arc::new(Gmail {
                     api: Api::new(
                         client.clone(),
                         options.backoff,
@@ -344,7 +340,6 @@ impl Store {
                         dir.as_ref(),
                     ),
                 });
-                let mail: Arc<dyn Provider> = gmail.clone();
                 let cal: Arc<dyn crate::calendar::provider::CalendarProvider> =
                     Arc::new(crate::calendar::google::GoogleCalendar::new(
                         primary_email.to_owned(),
@@ -354,7 +349,7 @@ impl Store {
                         dir.as_ref(),
                         Some(mail.clone()),
                     ));
-                (mail, Some(gmail), Some(cal))
+                (mail, cal)
             }
             Remote::Outlook { endpoints, tokens } => {
                 let client = outlook::Client::new(endpoints, tokens);
@@ -375,32 +370,39 @@ impl Store {
                         dir.as_ref(),
                         Some(mail.clone()),
                     ));
-                (mail, None, Some(cal))
+                (mail, cal)
             }
             Remote::ICloud {
                 endpoints,
                 email,
                 passwords,
             } => {
+                let client = icloud::Client::new(endpoints, &email, passwords);
+                let calendar = Arc::new(client.dav(icloud::Kind::Calendar));
                 let mail: Arc<dyn Provider> = Arc::new(ICloud::new(
-                    icloud::Client::new(endpoints, &email, passwords),
+                    client,
+                    calendar.clone(),
                     options.backoff,
                     options.debounce,
                     dir.as_ref(),
                     &index_path(dir.as_ref(), account),
                 )?);
-                (mail, None, None)
+                let cal: Arc<dyn crate::calendar::provider::CalendarProvider> =
+                    Arc::new(crate::calendar::icloud::ICloudCalendar::new(
+                        email,
+                        calendar,
+                        options.backoff,
+                        options.debounce,
+                        dir.as_ref(),
+                    ));
+                (mail, cal)
             }
         };
-        let calendar_accounts: HashMap<_, _> = primary_calendar
-            .map(|calendar| (account.to_owned(), calendar))
-            .into_iter()
-            .collect();
+        let calendar_accounts = HashMap::from([(account.to_owned(), calendar)]);
         Ok(Self {
             inner: Arc::new(Inner {
                 db,
                 mail,
-                gmail,
                 account: account.to_owned(),
                 calendar_accounts: RwLock::new(calendar_accounts),
                 attendee_accounts: RwLock::default(),
@@ -819,33 +821,14 @@ impl Store {
             .collect())
     }
 
-    /// Creates the user label `name` (shown in Gmail's label and message lists) and stores it, so
-    /// [`labels`](Self::labels) has it at once. Gmail decides what a valid name is.
+    /// Creates the user label `name` (a folder on iCloud) and stores it, so
+    /// [`labels`](Self::labels) has it at once. The provider decides what a valid name is.
     ///
     /// # Errors
-    /// [`Error::Offline`] without a network; [`Error::Gmail`] when Gmail refuses the name (taken,
-    /// reserved or invalid).
+    /// [`Error::Offline`] without a network, [`Error::Unsupported`] on Outlook, or the provider's
+    /// error when it refuses the name (taken, reserved or invalid).
     pub async fn create_label(&self, name: &str) -> Result<Label> {
-        let request = gmail::Label {
-            name: Some(name.to_owned()),
-            label_list_visibility: Some(gmail::LabelListVisibility::LabelShow),
-            message_list_visibility: Some(gmail::MessageListVisibility::Show),
-            ..gmail::Label::default()
-        };
-        let created = self
-            .inner
-            .gmail("Labels")?
-            .api
-            .call(Lane::Act, 3, |gmail| gmail.create_label(&request))
-            .await?;
-        let label = Label {
-            id: created.id.unwrap_or_default(),
-            name: created.name.unwrap_or_else(|| name.to_owned()),
-            kind: LabelKind::User,
-            text_color: None,
-            background_color: None,
-            hidden: false,
-        };
+        let label = self.inner.mail.create_label(name).await?;
         let mut db = self.inner.db.clone();
         let mut write = self.inner.begin(&mut db).await?;
         LabelRow::create()
@@ -912,14 +895,6 @@ impl Store {
 }
 
 impl Inner {
-    /// The account as Gmail, for `feature`, which only Gmail has.
-    ///
-    /// # Errors
-    /// [`Error::Unsupported`] for another provider's account.
-    pub fn gmail(&self, feature: &'static str) -> Result<&Gmail> {
-        self.gmail.as_deref().ok_or(Error::Unsupported(feature))
-    }
-
     pub fn me(&self) -> Identity {
         self.identity
             .read()

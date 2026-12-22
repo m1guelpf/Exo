@@ -16,11 +16,11 @@ const MOCK_CLIENT_ID: &str = "exo-dev.apps.googleusercontent.com";
 const MOCK_CLIENT_SECRET: &str = "GOCSPX-mock-servers";
 const MOCK_MICROSOFT_CLIENT_ID: &str = "exo-dev-microsoft";
 
-/// Where mock-servers at `origin` has iCloud Mail: the two ports after its own, on this machine.
+/// Where mock-servers at `origin` has iCloud: the three ports after its own, on this machine.
 fn mock_icloud(origin: &url::Url) -> icloud::Endpoints {
     let port = origin.port_or_known_default().unwrap_or_default();
     let at = |offset| std::net::SocketAddr::from(([127, 0, 0, 1], port.saturating_add(offset)));
-    icloud::Endpoints::mock(at(1), at(2))
+    icloud::Endpoints::mock(at(1), at(2), at(3))
 }
 
 fn main() -> anyhow::Result<()> {

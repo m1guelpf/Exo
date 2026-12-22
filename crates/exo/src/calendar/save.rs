@@ -353,7 +353,7 @@ impl crate::Mail {
 
     /// For a recurring event, asks which events: only this one, or all of them too while its
     /// start stays on its day. For a Google event with guests, asks whether to tell them (Graph
-    /// always notifies attendees on edit). Then makes the edit.
+    /// and iCloud always do). Then makes the edit.
     pub(super) fn calendar_edit_dialogs(&mut self, form: EventForm, restore_form: bool) {
         let Some(edited) = &form.edited else { return };
         let dirty = form.dirty();
@@ -377,9 +377,8 @@ impl crate::Mail {
             .iter()
             .any(|guest| !guest.me && !guest.email.eq_ignore_ascii_case(&me))
             || (dirty.contains(&Field::Guests) && edited.event.has_other_guests(&me));
-        let outlook = edited.event.provider == CalendarProviderKind::Microsoft;
-        let ask_notify = has_guests && !outlook;
-        let always_notify = has_guests && outlook;
+        let ask_notify = has_guests && !edited.event.provider.always_notifies();
+        let always_notify = has_guests && edited.event.provider.always_notifies();
         // A new series that Calendar hasn't got yet has no instance of its own to change, so it
         // changes as a whole.
         let unsynced = recurring && self.calendar_unsynced(&form.values.calendar, &edited.event);
@@ -581,8 +580,9 @@ impl crate::Mail {
         let me = self.calendar_account(&event.calendar_id);
         let organizer = source.is_me_organizer(&me);
         // Ask whether to tell them (or add an optional cancel note on Outlook) when it's mine,
-        // with someone else on it, and Calendar has it.
+        // with someone else on it, and Calendar has it. iCloud tells them without asking.
         let ask_notify = organizer
+            && source.provider != CalendarProviderKind::ICloud
             && !self.calendar_unsynced(&event.calendar_id, &source)
             && source.has_other_guests(&me);
         let outlook_note = source.provider == CalendarProviderKind::Microsoft;

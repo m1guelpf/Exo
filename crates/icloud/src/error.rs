@@ -1,4 +1,4 @@
-//! What can go wrong talking to iCloud Mail.
+//! What can go wrong talking to iCloud.
 
 use crate::smtp::Reply;
 
@@ -33,6 +33,19 @@ pub enum Error {
     /// The outgoing server refused a step of a send.
     #[error("the outgoing server refused: {0}")]
     Smtp(Reply),
+    /// A request to the calendars or contacts got no answer.
+    #[error("request failed: {0}")]
+    Http(#[from] reqwest::Error),
+    /// The calendars or contacts refused a request.
+    #[error("{method} was refused: {status} {text}")]
+    Status {
+        /// What was asked for (`PUT`).
+        method: &'static str,
+        /// The HTTP status.
+        status: u16,
+        /// The server's explanation, or nothing.
+        text: String,
+    },
     /// The server said something that isn't the protocol.
     #[error("unexpected response: {0}")]
     Protocol(String),
@@ -51,6 +64,18 @@ impl Error {
     /// Whether the connection is what failed, so the session is over.
     #[must_use]
     pub fn is_network(&self) -> bool {
-        matches!(self, Self::Io(_) | Self::TimedOut | Self::Closed(_))
+        matches!(
+            self,
+            Self::Io(_) | Self::TimedOut | Self::Closed(_) | Self::Http(_)
+        )
+    }
+
+    /// The HTTP status the calendars or contacts refused a request with.
+    #[must_use]
+    pub fn status(&self) -> Option<u16> {
+        match self {
+            Self::Status { status, .. } => Some(*status),
+            _ => None,
+        }
     }
 }

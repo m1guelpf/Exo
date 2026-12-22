@@ -2,7 +2,7 @@
 //! Google's paths and wire format from one origin, backed by in-memory state seeded from a
 //! deterministic fixture mailbox. The same origin serves that mailbox as Microsoft Graph v1.0
 //! (`/v1.0/`) with the Microsoft identity platform's sign-in (`/{tenant}/oauth2/v2.0/`), and
-//! [`ICloudServer`] serves it as iCloud Mail, over IMAP and SMTP.
+//! [`ICloudServer`] serves it as iCloud, over IMAP, SMTP, CalDAV and CardDAV.
 //!
 //! ```no_run
 //! # async fn demo() -> std::io::Result<()> {

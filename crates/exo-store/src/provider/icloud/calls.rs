@@ -123,6 +123,12 @@ impl Mail {
         result
     }
 
+    /// Which of `addresses` the account may send from. It's asked once, and whether it's answered
+    /// says nothing of the connection.
+    pub async fn senders(&self, addresses: &[String]) -> Result<Vec<String>, Error> {
+        self.client.senders(addresses).await
+    }
+
     /// Tells the connection how a call ended.
     fn report<T>(&self, result: &Result<T, Failure>) {
         match result {
@@ -151,9 +157,9 @@ pub(super) async fn enter(
 }
 
 /// What iCloud's error says about retrying.
-pub(super) fn classify(error: &Error) -> Kind {
+pub(crate) fn classify(error: &Error) -> Kind {
     match error {
-        Error::Io(_) | Error::TimedOut | Error::Closed(_) => Kind::Network,
+        Error::Io(_) | Error::TimedOut | Error::Closed(_) | Error::Http(_) => Kind::Network,
         Error::Unauthorized(_) | Error::Password(_) => Kind::Unauthorized,
         Error::Refused { code, .. } => match code.as_deref() {
             Some("UNAVAILABLE" | "INUSE" | "SERVERBUG" | "CONTACTADMIN") => Kind::Transient,
@@ -165,6 +171,12 @@ pub(super) fn classify(error: &Error) -> Kind {
         },
         Error::Smtp(reply) if reply.code < 500 => Kind::Transient,
         Error::Smtp(_) => Kind::Permanent,
+        Error::Status { status: 429, .. } => Kind::RateLimited {
+            after: None,
+            sending: false,
+        },
+        Error::Status { status, .. } if *status >= 500 => Kind::Transient,
+        Error::Status { .. } => Kind::Permanent,
         // The next connection starts clean.
         Error::Protocol(_) => Kind::Transient,
     }

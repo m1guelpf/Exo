@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::{Mutex, MutexGuard};
 
+use crate::dav::{Dav, Kind};
 use crate::endpoints::Endpoints;
 use crate::error::Error;
 use crate::session::Session;
@@ -184,6 +185,25 @@ impl Client {
         let mut session = Session::connect(&self.endpoints.imap).await?;
         session.sign_in(name, password).await?;
         Ok(session)
+    }
+
+    /// The account's calendars or contacts, signed in with the same password.
+    #[must_use]
+    pub fn dav(&self, kind: Kind) -> Dav {
+        let root = match kind {
+            Kind::Calendar => &self.endpoints.calendar,
+            Kind::Contacts => &self.endpoints.contacts,
+        };
+        Dav::new(kind, root.clone(), &self.email, self.passwords.clone())
+    }
+
+    /// Which of `addresses` the account may send from, as the outgoing server says.
+    ///
+    /// # Errors
+    /// When the server can't be reached, or refuses the password.
+    pub async fn senders(&self, addresses: &[String]) -> Result<Vec<String>, Error> {
+        let password = self.passwords.password().await.map_err(Error::Password)?;
+        smtp::senders(&self.endpoints.smtp, &self.email, &password, addresses).await
     }
 
     /// Sends `message` from `from` to `to`.

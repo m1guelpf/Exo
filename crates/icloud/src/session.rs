@@ -564,6 +564,17 @@ impl Session {
         self.run("EXPUNGE", Command::new("EXPUNGE")).await.map(drop)
     }
 
+    /// Makes the folder people read as `title`, whose levels the server's delimiter separates.
+    /// Returns its name as the server spells it. One that's there already stays as it is.
+    ///
+    /// # Errors
+    /// When the server can't be reached or refuses.
+    pub async fn create_titled(&mut self, title: &str) -> Result<String, Error> {
+        let name = crate::names::encode(title);
+        self.create(&name).await?;
+        Ok(name)
+    }
+
     /// Makes `folder`. One that's there already stays as it is.
     ///
     /// # Errors

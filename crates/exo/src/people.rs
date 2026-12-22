@@ -4,9 +4,10 @@
 //!
 //! Each account hands over its people whenever its provider syncs them ([`Photos::publish`]). A
 //! photo loads the first time something draws it ([`photo`]): from the account's photo cache on
-//! disk, else from Google's photo hosts or Microsoft Graph via [`exo_store::Store::contact_photo`],
-//! saving it there. Only allowlisted Google photo hosts or authenticated Outlook photo locators
-//! are ever asked, so a contact can't make Exo load an image from an arbitrary URL.
+//! disk, else from Google's photo hosts, or Microsoft Graph or iCloud via
+//! [`exo_store::Store::contact_photo`], saving it there. Only allowlisted Google photo hosts or
+//! Outlook's and iCloud's own photo locators are ever asked, so a contact can't make Exo load an
+//! image from an arbitrary URL.
 
 use std::{
     collections::HashMap,
@@ -348,14 +349,14 @@ fn load(cache: AvatarCache<String>, photos: Photos, key: String, url: String) {
     );
 }
 
-/// The photo at `url`: the saved copy, else fetched from Google or Outlook Graph and saved.
+/// The photo at `url`: the saved copy, else fetched from the provider and saved.
 /// `None` when the provider doesn't give an image, or `url` isn't an allowed photo locator.
 async fn fetch(photos: &Photos, url: &str) -> Option<Vec<u8>> {
     let file = photos.dir.join(file_name(url));
     if let Ok(saved) = std::fs::read(&file) {
         return Some(saved);
     }
-    let photo = if is_outlook_photo(url) {
+    let photo = if is_private_photo(url) {
         photos.loader.contact_photo(url).await?
     } else {
         if !is_google_photo(url, photos.local) {
@@ -371,30 +372,32 @@ async fn fetch(photos: &Photos, url: &str) -> Option<Vec<u8>> {
     Some(photo)
 }
 
-/// Normalizes `url` before caching or fetching: Outlook locators stay verbatim; Google URLs ask
+/// Normalizes `url` before caching or fetching: photo locators stay verbatim; Google URLs ask
 /// for [`SIZE`].
 fn normalize_photo(url: &str) -> String {
-    if is_outlook_photo(url) {
+    if is_private_photo(url) {
         url.to_owned()
     } else {
         sized(url)
     }
 }
 
-/// Key for the shared [`AvatarCache`]: Outlook locators (`outlook://...`) are scoped per account so
-/// two signed-in Outlook accounts never collide on `outlook://me/photo` or identical user IDs.
+/// Key for the shared [`AvatarCache`]: photo locators (`outlook://...`) are scoped per account so
+/// two signed-in accounts never collide on `outlook://me/photo` or identical user IDs.
 fn cache_key(account: &str, url: &str) -> String {
-    if is_outlook_photo(url) {
+    if is_private_photo(url) {
         format!("{}|{url}", account.to_ascii_lowercase())
     } else {
         url.to_owned()
     }
 }
 
-/// Whether `url` is an authenticated Outlook photo locator (`outlook://me/photo`,
-/// `outlook://me/photo/{version}`, or `outlook://users/{id}/photo`).
-fn is_outlook_photo(url: &str) -> bool {
+/// Whether `url` is a photo locator, which only its account can read: Outlook's
+/// (`outlook://me/photo`, `outlook://me/photo/{version}`, or `outlook://users/{id}/photo`) or
+/// iCloud's (`icloud://contacts/{card}`).
+fn is_private_photo(url: &str) -> bool {
     url == "outlook://me/photo"
+        || url.starts_with("icloud://contacts/")
         || url
             .strip_prefix("outlook://me/photo/")
             .is_some_and(|rest| !rest.is_empty() && !rest.contains('/'))
@@ -630,13 +633,13 @@ mod tests {
 
     #[test]
     fn outlook_photo_locators_are_validated_and_scoped_per_account() {
-        assert!(is_outlook_photo("outlook://me/photo"));
-        assert!(is_outlook_photo("outlook://me/photo/240X240"));
-        assert!(is_outlook_photo("outlook://users/u-123/photo"));
-        assert!(!is_outlook_photo("outlook://users//photo"));
-        assert!(!is_outlook_photo("outlook://users/a/b/photo"));
-        assert!(!is_outlook_photo("outlook://me/photo/a/b"));
-        assert!(!is_outlook_photo("https://example.com/photo.jpg"));
+        assert!(is_private_photo("outlook://me/photo"));
+        assert!(is_private_photo("outlook://me/photo/240X240"));
+        assert!(is_private_photo("outlook://users/u-123/photo"));
+        assert!(!is_private_photo("outlook://users//photo"));
+        assert!(!is_private_photo("outlook://users/a/b/photo"));
+        assert!(!is_private_photo("outlook://me/photo/a/b"));
+        assert!(!is_private_photo("https://example.com/photo.jpg"));
 
         assert_ne!(
             cache_key("microsoft alice@a.example", "outlook://me/photo"),

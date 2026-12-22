@@ -842,8 +842,7 @@ pub(crate) async fn kv_set<T: Serialize>(
 /// then every thread is stored, and `None` before either has started. A split only ever holds
 /// inbox threads, so the Inbox's backfill covers it too.
 pub(crate) async fn coverage(exec: &mut dyn Executor, list: &ListId) -> Result<Option<i64>> {
-    // Every scheduled send and reminder is Exo's own, so it's stored.
-    if matches!(list, ListId::Scheduled | ListId::Reminders) {
+    if list.is_local() {
         return Ok(Some(i64::MIN));
     }
     let mut ids = vec![list.key(), SH_ALL];

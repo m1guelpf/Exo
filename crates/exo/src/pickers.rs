@@ -364,7 +364,7 @@ impl Pickers {
                 "Open in Outlook",
             ),
             Provider::ICloud => (
-                "We couldn't RSVP due to an error in your calendar. Please try opening this message in iCloud Mail to save your RSVP.".to_owned(),
+                "We couldn't RSVP due to an error in iCloud. Please try opening this message in iCloud Mail to save your RSVP.".to_owned(),
                 "Open in iCloud",
             ),
             Provider::Google => (

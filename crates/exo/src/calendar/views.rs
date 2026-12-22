@@ -479,7 +479,9 @@ impl crate::Mail {
                         .and_then(crate::format::urls::web)
                     {
                         match source.provider {
-                            CalendarProviderKind::Microsoft => self.open_url(&web),
+                            CalendarProviderKind::Microsoft | CalendarProviderKind::ICloud => {
+                                self.open_url(&web);
+                            }
                             CalendarProviderKind::Google => {
                                 if let Ok(mut link) = url::Url::parse(&web) {
                                     link.query_pairs_mut()

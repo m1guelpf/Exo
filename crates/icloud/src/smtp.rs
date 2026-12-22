@@ -46,22 +46,7 @@ pub(crate) async fn send(
     to: &[String],
     message: &[u8],
 ) -> Result<(), Error> {
-    let mut connection = Connection(Stream::connect(server).await?);
-    connection.expect(220).await?;
-    let mut offers = connection.hello().await?;
-    if server.security == Security::StartTls {
-        connection.ask("STARTTLS", 220).await?;
-        connection = Connection(connection.0.secure(&server.host).await?);
-        offers = connection.hello().await?;
-    }
-    let secret = BASE64_STANDARD.encode(format!("\0{user}\0{password}"));
-    match connection.ask(&format!("AUTH PLAIN {secret}"), 235).await {
-        // 454 is an outage. The rest is about the password.
-        Err(Error::Smtp(reply)) if reply.code != 454 && reply.code != 421 => {
-            return Err(Error::Unauthorized(reply.to_string()));
-        }
-        other => other?,
-    };
+    let (mut connection, offers) = Connection::open(server, user, password).await?;
     let offers = |name: &str| offers.iter().any(|offer| offer.eq_ignore_ascii_case(name));
     let mut sender = format!("MAIL FROM:<{}>", path(from)?);
     if !message.is_ascii() && offers("8BITMIME") {
@@ -86,9 +71,61 @@ pub(crate) async fn send(
     Ok(())
 }
 
+/// Which of `addresses` `server` lets `user` send from. It's asked as for a message, which is
+/// then given up, so nothing goes out. One the server can't say about now counts as allowed.
+pub(crate) async fn senders(
+    server: &Server,
+    user: &str,
+    password: &str,
+    addresses: &[String],
+) -> Result<Vec<String>, Error> {
+    let (mut connection, _) = Connection::open(server, user, password).await?;
+    let mut allowed = Vec::new();
+    for address in addresses {
+        // What isn't an address isn't one to send from.
+        let Ok(address) = path(address) else { continue };
+        match connection.ask(&format!("MAIL FROM:<{address}>"), 250).await {
+            Ok(_) => allowed.push(address.to_owned()),
+            Err(Error::Smtp(reply)) if reply.code == 421 => return Err(Error::Smtp(reply)),
+            Err(Error::Smtp(reply)) if reply.code < 500 => allowed.push(address.to_owned()),
+            Err(Error::Smtp(_)) => {}
+            Err(error) => return Err(error),
+        }
+        connection.ask("RSET", 250).await?;
+    }
+    let _ = connection.0.write(b"QUIT\r\n").await;
+    let _ = connection.0.flush().await;
+    Ok(allowed)
+}
+
 struct Connection(Stream);
 
 impl Connection {
+    /// A connection to `server` signed in as `user`, and what the server offers.
+    async fn open(
+        server: &Server,
+        user: &str,
+        password: &str,
+    ) -> Result<(Self, Vec<String>), Error> {
+        let mut connection = Connection(Stream::connect(server).await?);
+        connection.expect(220).await?;
+        let mut offers = connection.hello().await?;
+        if server.security == Security::StartTls {
+            connection.ask("STARTTLS", 220).await?;
+            connection = Connection(connection.0.secure(&server.host).await?);
+            offers = connection.hello().await?;
+        }
+        let secret = BASE64_STANDARD.encode(format!("\0{user}\0{password}"));
+        match connection.ask(&format!("AUTH PLAIN {secret}"), 235).await {
+            // 454 is an outage. The rest is about the password.
+            Err(Error::Smtp(reply)) if reply.code != 454 && reply.code != 421 => {
+                return Err(Error::Unauthorized(reply.to_string()));
+            }
+            other => other?,
+        };
+        Ok((connection, offers))
+    }
+
     /// Introduces Exo, and returns the server's extensions by name.
     async fn hello(&mut self) -> Result<Vec<String>, Error> {
         let reply = self.ask("EHLO [127.0.0.1]", 250).await?;

@@ -27,6 +27,7 @@ icloud = { workspace = true }
 jiff = { workspace = true }
 log = { workspace = true }
 mail-parser = { workspace = true }
+roxmltree = { workspace = true }
 serde = { workspace = true }
 serde_ignored = { workspace = true }
 serde_json = { workspace = true, features = ["preserve_order"] }
@@ -39,7 +40,6 @@ url = { workspace = true }
 [dev-dependencies]
 futures = { workspace = true }
 reqwest = { workspace = true }
-roxmltree = { workspace = true }
 
 [lints]
 workspace = true

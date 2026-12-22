@@ -17,6 +17,7 @@ mod evict;
 mod failed_drafts;
 mod history;
 mod icloud;
+mod icloud_calendar;
 mod mutations;
 mod outbox;
 mod outlook;

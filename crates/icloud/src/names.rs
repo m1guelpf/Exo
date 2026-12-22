@@ -11,6 +11,36 @@ const BASE64: GeneralPurpose = GeneralPurpose::new(
         .with_decode_padding_mode(DecodePaddingMode::RequireNone),
 );
 
+/// `name`, as people read it, the way the server takes it.
+pub(crate) fn encode(name: &str) -> String {
+    fn close(units: &mut Vec<u8>, encoded: &mut String) {
+        if !units.is_empty() {
+            encoded.push('&');
+            encoded.push_str(&BASE64.encode(&units));
+            encoded.push('-');
+            units.clear();
+        }
+    }
+    let mut encoded = String::with_capacity(name.len());
+    let mut units = Vec::new();
+    for character in name.chars() {
+        if matches!(character, ' '..='~') {
+            close(&mut units, &mut encoded);
+            encoded.push(character);
+            if character == '&' {
+                encoded.push('-');
+            }
+        } else {
+            let mut pair = [0; 2];
+            for unit in character.encode_utf16(&mut pair) {
+                units.extend_from_slice(&unit.to_be_bytes());
+            }
+        }
+    }
+    close(&mut units, &mut encoded);
+    encoded
+}
+
 /// `name` as people read it. A name that isn't valid modified UTF-7 stays as it is, which is
 /// also what a server that sends plain UTF-8 needs.
 pub(crate) fn decode(name: &str) -> String {
@@ -47,7 +77,7 @@ fn try_decode(name: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::decode;
+    use super::{decode, encode};
 
     #[test]
     fn decodes_accents_ampersands_and_other_scripts() {
@@ -58,6 +88,19 @@ mod tests {
             decode("~peter/mail/&U,BTFw-/&ZeVnLIqe-"),
             "~peter/mail/台北/日本語"
         );
+    }
+
+    #[test]
+    fn a_name_is_read_back_as_it_was_written() {
+        assert_eq!(encode("Reçus"), "Re&AOc-us");
+        assert_eq!(encode("R&D"), "R&-D");
+        assert_eq!(
+            encode("~peter/mail/台北/日本語"),
+            "~peter/mail/&U,BTFw-/&ZeVnLIqe-"
+        );
+        for name in ["Travel", "Été 🎉 2026", "&", "日本"] {
+            assert_eq!(decode(&encode(name)), name);
+        }
     }
 
     #[test]

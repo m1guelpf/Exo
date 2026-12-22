@@ -44,6 +44,9 @@ pub(super) async fn serve(stream: TcpStream, state: Shared) -> std::io::Result<(
             ("MAIL" | "RCPT" | "DATA", _) if !admitted => {
                 "530 5.7.0 Authentication required".to_owned()
             }
+            ("MAIL", _) if !lock(&state).owns(&address(line)) => {
+                "550 5.7.0 From address is not one of your addresses".to_owned()
+            }
             ("MAIL", _) => {
                 from = address(line);
                 to.clear();
@@ -102,16 +105,15 @@ fn address(line: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Notes a message as sent, and puts it in the inbox when it's to the account itself. Apple keeps
-/// no copy in Sent, which is the app's to do.
+/// Notes a message as sent, and puts it in the inbox when it's to one of the account's own
+/// addresses, saying which. Apple keeps no copy in Sent, which is the app's to do.
 fn deliver(state: &Shared, from: &str, to: &[String], raw: Vec<u8>) {
     let mut state = lock(state);
-    let own = state.email.clone();
-    if to.iter().any(|to| to.eq_ignore_ascii_case(&own)) {
+    if let Some(own) = to.iter().find(|to| state.owns(to)) {
         let date = jiff::Timestamp::now();
-        state
-            .mailbox
-            .add("INBOX", raw.clone(), BTreeSet::new(), date);
+        let mut delivered = format!("Original-recipient: rfc822;{own}\r\n").into_bytes();
+        delivered.extend_from_slice(&raw);
+        state.mailbox.add("INBOX", delivered, BTreeSet::new(), date);
     }
     state.sent.push(Sent {
         from: from.to_owned(),

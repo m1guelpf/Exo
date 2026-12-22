@@ -49,7 +49,7 @@ use std::collections::BTreeMap;
 
 use exo_commands::{Hint, Region, Toast};
 use exo_editor::FormatCommand;
-use exo_store::AccountCalendar;
+use exo_store::{AccountCalendar, CalendarProviderKind};
 use jiff::{ToSpan, Zoned, civil::Date};
 
 use self::{
@@ -721,13 +721,10 @@ impl crate::Mail {
                             .iter()
                             .find(|cal| cal.id == form.values.calendar)
                             .map_or_else(
-                                || {
-                                    if provider == Some(exo_store::CalendarProviderKind::Microsoft)
-                                    {
-                                        Meeting::NewTeams
-                                    } else {
-                                        Meeting::NewMeet
-                                    }
+                                || match provider {
+                                    Some(CalendarProviderKind::Microsoft) => Meeting::NewTeams,
+                                    Some(CalendarProviderKind::ICloud) => Meeting::None,
+                                    Some(CalendarProviderKind::Google) | None => Meeting::NewMeet,
                                 },
                                 form::CalendarOption::default_meeting,
                             );

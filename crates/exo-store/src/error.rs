@@ -142,8 +142,8 @@ impl ProviderError {
         match self {
             Self::Gmail(error) => error.status(),
             Self::Outlook(error) => error.status(),
-            // IMAP and SMTP aren't HTTP.
-            Self::ICloud(_) => None,
+            // Only its calendars and contacts are HTTP.
+            Self::ICloud(error) => error.status(),
         }
     }
 

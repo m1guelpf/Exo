@@ -15,7 +15,7 @@ use super::recurrence::Recurrence;
 /// Prefix used in canonical account keys for Microsoft accounts (`"microsoft {email}"`).
 pub(crate) const MICROSOFT_KEY_PREFIX: &str = "microsoft ";
 
-/// Prefix used in canonical account keys for iCloud Mail accounts (`"icloud {email}"`).
+/// Prefix used in canonical account keys for iCloud accounts (`"icloud {email}"`).
 pub(crate) const ICLOUD_KEY_PREFIX: &str = "icloud ";
 
 /// Calendar service backing an account or calendar.
@@ -29,44 +29,50 @@ pub enum CalendarProviderKind {
     Google,
     /// Microsoft Outlook / Microsoft 365 via Graph v1.0.
     Microsoft,
+    /// iCloud Calendar via `CalDAV`.
+    ICloud,
 }
 
 impl CalendarProviderKind {
-    /// Lowercase wire name (`"google"` or `"microsoft"`).
+    /// Lowercase wire name (`"google"`, `"microsoft"` or `"icloud"`).
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Google => "google",
             Self::Microsoft => "microsoft",
+            Self::ICloud => "icloud",
         }
     }
 
     /// Canonical account key for `email` under this provider (`email` for Google,
-    /// `"microsoft {email}"` for Microsoft), preventing collisions when the same email exists on
-    /// both providers.
+    /// `"microsoft {email}"` for Microsoft, `"icloud {email}"` for iCloud), preventing collisions
+    /// when the same email exists on more than one.
     #[must_use]
     pub fn account_key(self, email: &str) -> String {
         match self {
             Self::Google => email.to_owned(),
             Self::Microsoft => format!("{MICROSOFT_KEY_PREFIX}{email}"),
+            Self::ICloud => format!("{ICLOUD_KEY_PREFIX}{email}"),
         }
     }
 
-    /// Splits a canonical account key into `(provider, display_email)`. An iCloud Mail account
-    /// has no calendars of its own, so the provider in its key is the default one.
+    /// Whether the service tells an event's guests of every change itself, so that there's nothing
+    /// to ask the user.
+    #[must_use]
+    pub const fn always_notifies(self) -> bool {
+        !matches!(self, Self::Google)
+    }
+
+    /// Splits a canonical account key into `(provider, display_email)`.
     #[must_use]
     pub fn parse_account_key(key: &str) -> (Self, &str) {
         if let Some(email) = key.strip_prefix(MICROSOFT_KEY_PREFIX) {
             return (Self::Microsoft, email);
         }
-        let email = key.strip_prefix(ICLOUD_KEY_PREFIX).unwrap_or(key);
-        (Self::default(), email)
-    }
-
-    /// Whether the mail account with this canonical key has calendars of its own.
-    #[must_use]
-    pub fn has_calendars(key: &str) -> bool {
-        !key.starts_with(ICLOUD_KEY_PREFIX)
+        if let Some(email) = key.strip_prefix(ICLOUD_KEY_PREFIX) {
+            return (Self::ICloud, email);
+        }
+        (Self::Google, key)
     }
 }
 

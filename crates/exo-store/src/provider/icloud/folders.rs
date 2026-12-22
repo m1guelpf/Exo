@@ -199,6 +199,21 @@ impl Folders {
             .map(|folder| folder.name.as_str())
     }
 
+    /// The label of the user's folder `name`.
+    pub fn user_label(&self, name: &str) -> Option<Label> {
+        self.0
+            .iter()
+            .find(|folder| folder.role.is_none() && folder.name == name)
+            .map(|folder| Label {
+                id: folder_key(&folder.name),
+                name: folder.title.clone(),
+                kind: LabelKind::User,
+                text_color: None,
+                background_color: None,
+                hidden: false,
+            })
+    }
+
     /// The names of the folders but those for `roles`.
     pub fn without(&self, roles: &[Role]) -> Vec<String> {
         self.0
@@ -263,11 +278,7 @@ impl Folders {
         labels.extend(
             self.0
                 .iter()
-                .filter(|folder| folder.role.is_none())
-                .map(|folder| {
-                    let key = folder_key(&folder.name);
-                    label(&key, &folder.title, LabelKind::User, false)
-                }),
+                .filter_map(|folder| self.user_label(&folder.name)),
         );
         labels.extend(
             [EXO_SNOOZED, EXO_REMINDER_UNREAD].map(|id| label(id, id, LabelKind::User, true)),

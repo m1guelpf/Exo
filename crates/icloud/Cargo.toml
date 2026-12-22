@@ -1,6 +1,6 @@
 [package]
 name = "icloud"
-description = "An async IMAP and SMTP client for iCloud Mail, signed in with an app-specific password."
+description = "An async client for iCloud's mail (IMAP and SMTP), calendars (CalDAV) and contacts (CardDAV), signed in with an app-specific password."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,9 +11,12 @@ publish.workspace = true
 base64 = { workspace = true }
 jiff = { workspace = true }
 log = { workspace = true }
+reqwest = { workspace = true }
+roxmltree = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["io-util"] }
 tokio-rustls = { workspace = true }
+url = { workspace = true }
 webpki-roots = { workspace = true }
 
 [dev-dependencies]

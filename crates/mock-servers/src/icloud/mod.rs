@@ -1,15 +1,17 @@
-//! iCloud Mail: the fixture mailbox served over IMAP and SMTP, without TLS, on two ports of this
-//! machine.
+//! iCloud: the fixture mailbox served over IMAP and SMTP, and the fixture calendars and contacts
+//! over CalDAV and CardDAV, without TLS, on three ports of this machine.
 //!
 //! A Gmail message has labels where an iCloud message is in one folder, so each message goes to
 //! the folder its labels say it's in first: Trash, Junk, Drafts, Sent, the inbox, then the first
 //! label of the user's own. What has none is archived.
 
+mod dav;
 mod imap;
 mod mailbox;
 mod smtp;
 mod structure;
 
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -39,7 +41,8 @@ pub enum Extensions {
 /// Fails the next `times` commands named `command`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ICloudFault {
-    /// An IMAP command without its `UID` (`FETCH`, `MOVE`), or an SMTP one (`DATA`).
+    /// An IMAP command without its `UID` (`FETCH`, `MOVE`), an SMTP one (`DATA`), or the method
+    /// of a request for calendars or contacts (`PUT`).
     pub command: &'static str,
     /// How many to fail.
     pub times: u32,
@@ -50,7 +53,8 @@ pub struct ICloudFault {
 /// How a command fails.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
-    /// It's refused with this answer: what follows `NO` in IMAP, or the whole reply in SMTP.
+    /// It's refused with this answer: what follows `NO` in IMAP, the whole reply in SMTP, or
+    /// the status of a request (`503 Service Unavailable`).
     Refused(&'static str),
     /// The connection closes before the command does anything.
     HungUp,
@@ -58,15 +62,26 @@ pub enum Failure {
     AnswerLost,
 }
 
+/// Another address of the account's.
+struct Address {
+    email: String,
+    /// Whether the calendars' account lists it.
+    listed: bool,
+}
+
 /// Everything the servers know.
 struct State {
     email: String,
     password: String,
+    /// The other addresses it gets mail at and may send from.
+    addresses: Vec<Address>,
     extensions: Extensions,
     mailbox: Mailbox,
+    dav: dav::Collections,
     sent: Vec<Sent>,
     faults: Vec<ICloudFault>,
-    /// Every IMAP command received, without its tag or a password.
+    /// Every IMAP command received, without its tag or a password, and every request for calendars
+    /// or contacts (`PUT /1234567/calendars/home/x.ics`).
     commands: Vec<String>,
 }
 
@@ -74,6 +89,13 @@ impl State {
     /// Whether `user` and `password` sign in.
     fn admits(&self, user: &str, password: &str) -> bool {
         user.eq_ignore_ascii_case(&self.email) && password == self.password
+    }
+
+    /// Whether `address` is one of the account's.
+    fn owns(&self, address: &str) -> bool {
+        std::iter::once(&self.email)
+            .chain(self.addresses.iter().map(|address| &address.email))
+            .any(|own| own.eq_ignore_ascii_case(address))
     }
 
     /// How `command` fails, if a fault says it does.
@@ -101,34 +123,35 @@ fn lock(state: &Shared) -> MutexGuard<'_, State> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// iCloud Mail running in the background, for tests. Stops when dropped.
+/// iCloud running in the background, for tests. Stops when dropped.
 pub struct ICloudServer {
     imap: SocketAddr,
     smtp: SocketAddr,
+    dav: SocketAddr,
     state: Shared,
     /// Empty while [disconnected](Self::disconnect).
     serving: Vec<JoinHandle<()>>,
 }
 
 impl ICloudServer {
-    /// Starts both servers on ephemeral ports of 127.0.0.1, with the mailbox `config` describes.
+    /// Starts the servers on ephemeral ports of 127.0.0.1, with the mailbox `config` describes.
     ///
     /// # Errors
     /// Fails if a port can't be bound.
     pub async fn start(config: &Config, extensions: Extensions) -> std::io::Result<Self> {
         let any = SocketAddr::from(([127, 0, 0, 1], 0));
-        Self::start_at(config, extensions, any, any).await
+        Self::start_at(config, extensions, [any; 3]).await
     }
 
-    /// [`start`](Self::start), at the addresses `imap` and `smtp`.
+    /// [`start`](Self::start), at the addresses for IMAP, for SMTP, and for calendars and
+    /// contacts.
     ///
     /// # Errors
-    /// Fails if either can't be bound.
+    /// Fails if any can't be bound.
     pub async fn start_at(
         config: &Config,
         extensions: Extensions,
-        imap: SocketAddr,
-        smtp: SocketAddr,
+        [imap, smtp, dav]: [SocketAddr; 3],
     ) -> std::io::Result<Self> {
         let world = crate::fixtures::world(config);
         let mut mailbox = Mailbox::new();
@@ -145,8 +168,10 @@ impl ICloudServer {
             mailbox.add(&folder, message.raw.clone(), flags, date);
         }
         let state = State {
+            dav: dav::Collections::new(&world),
             email: world.account.email,
             password: ICLOUD_PASSWORD.to_owned(),
+            addresses: Vec::new(),
             extensions,
             mailbox,
             sent: Vec::new(),
@@ -155,26 +180,29 @@ impl ICloudServer {
         };
         let imap = TcpListener::bind(imap).await?;
         let smtp = TcpListener::bind(smtp).await?;
+        let dav = TcpListener::bind(dav).await?;
         let mut server = Self {
             imap: imap.local_addr()?,
             smtp: smtp.local_addr()?,
+            dav: dav.local_addr()?,
             state: Arc::new(Mutex::new(state)),
             serving: Vec::new(),
         };
-        server.serve(imap, smtp);
+        server.serve(imap, smtp, dav);
         Ok(server)
     }
 
-    fn serve(&mut self, imap: TcpListener, smtp: TcpListener) {
+    fn serve(&mut self, imap: TcpListener, smtp: TcpListener, dav: TcpListener) {
         self.serving = vec![
             tokio::spawn(accept(imap, self.state.clone(), imap::serve)),
             tokio::spawn(accept(smtp, self.state.clone(), smtp::serve)),
+            tokio::spawn(accept(dav, self.state.clone(), dav::serve)),
         ];
     }
 
     /// Client endpoints pointing at this server.
     pub fn endpoints(&self) -> icloud::Endpoints {
-        icloud::Endpoints::mock(self.imap, self.smtp)
+        icloud::Endpoints::mock(self.imap, self.smtp, self.dav)
     }
 
     /// The account's address.
@@ -182,7 +210,33 @@ impl ICloudServer {
         lock(&self.state).email.clone()
     }
 
-    /// Goes away, as Apple does when the network drops: both ports close, and so does every
+    /// Gives the account another address, `email`, which it gets mail at and may send from.
+    /// Whether the calendars' account lists it is up to `listed`.
+    pub fn add_address(&self, email: &str, listed: bool) {
+        lock(&self.state).addresses.push(Address {
+            email: email.to_owned(),
+            listed,
+        });
+    }
+
+    /// The files of the calendar called `name`, or of the address book (`card`), by name.
+    pub fn files(&self, name: &str) -> BTreeMap<String, String> {
+        lock(&self.state).dav.files(name)
+    }
+
+    /// Writes file `file` of the calendar called `name`, or of the address book (`card`), as
+    /// another app does.
+    pub fn put_file(&self, name: &str, file: &str, data: &str) {
+        lock(&self.state).dav.put(name, file, data);
+    }
+
+    /// Deletes file `file` of the calendar called `name`, or of the address book (`card`), as
+    /// another app does.
+    pub fn delete_file(&self, name: &str, file: &str) {
+        lock(&self.state).dav.delete(name, file);
+    }
+
+    /// Goes away, as Apple does when the network drops: the ports close, and so does every
     /// connection. The mailbox stays as it is.
     pub async fn disconnect(&mut self) {
         for task in self.serving.drain(..) {
@@ -199,7 +253,8 @@ impl ICloudServer {
         if self.serving.is_empty() {
             let imap = TcpListener::bind(self.imap).await?;
             let smtp = TcpListener::bind(self.smtp).await?;
-            self.serve(imap, smtp);
+            let dav = TcpListener::bind(self.dav).await?;
+            self.serve(imap, smtp, dav);
         }
         Ok(())
     }
@@ -262,7 +317,8 @@ impl ICloudServer {
         lock(&self.state).sent.clone()
     }
 
-    /// Every IMAP command received since the last call, without tags or passwords.
+    /// Every IMAP command and request for calendars or contacts received since the last call,
+    /// without tags or passwords.
     pub fn take_commands(&self) -> Vec<String> {
         std::mem::take(&mut lock(&self.state).commands)
     }
