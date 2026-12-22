@@ -615,7 +615,7 @@ pub(crate) fn parked_title(account: &Account, route: &Route, who: &str) -> Optio
             &name,
             &snapshot.labels,
             account.settings().splits(),
-            account.is_outlook(),
+            account.provider(),
         ),
         count.as_deref(),
         who,
@@ -732,7 +732,7 @@ impl crate::Mail {
                 &self.list,
                 &self.snapshot.labels,
                 self.account.settings().splits(),
-                self.account.is_outlook(),
+                self.account.provider(),
             )
             .to_owned(),
         };

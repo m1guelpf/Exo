@@ -28,9 +28,9 @@ const CTRL: Modifiers = Modifiers::CTRL;
 const CMD: Modifiers = Modifiers::MAC_CMD.plus(Modifiers::COMMAND);
 const SHIFT: Modifiers = Modifiers::SHIFT;
 /// Center of "Sign in with Google" at 1280×800, valid both with and without a footer.
-const GOOGLE_BUTTON: Pos2 = pos2(640.0, 435.0);
+const GOOGLE_BUTTON: Pos2 = pos2(640.0, 403.0);
 /// Center of "Sign in with Microsoft" at 1280×800, valid both with and without a footer.
-const MICROSOFT_BUTTON: Pos2 = pos2(640.0, 495.0);
+const MICROSOFT_BUTTON: Pos2 = pos2(640.0, 467.0);
 const FRAME: f32 = 1.0 / 60.0;
 
 struct Device {

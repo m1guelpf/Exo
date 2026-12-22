@@ -38,6 +38,8 @@ impl Purpose {
             (Provider::Google, Self::Calendar) => CALENDAR_SCOPES,
             (Provider::Microsoft, Self::Mail) => crate::MICROSOFT_SCOPES,
             (Provider::Microsoft, Self::Calendar) => crate::MICROSOFT_CALENDAR_SCOPES,
+            // An app-specific password has no scopes.
+            (Provider::ICloud, _) => &[],
         }
     }
 }

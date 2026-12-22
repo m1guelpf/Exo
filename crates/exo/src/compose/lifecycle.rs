@@ -309,7 +309,7 @@ impl crate::Mail {
     /// immediately include Outlook's local signature and respect `include_signature_on_replies`.
     fn sync_signature_state(&self, open: &mut Open) {
         open.body.signature_on_replies = self.account.settings().include_signature_on_replies();
-        open.body.outlook = self.account.is_outlook();
+        open.body.provider = self.account.provider();
         open.body.local_signature = self.account.local_signature().map(str::to_owned);
     }
 
@@ -874,7 +874,7 @@ impl crate::Mail {
                 from_ok,
                 bypass,
                 self.now.timestamp(),
-                self.account.is_outlook(),
+                self.account.provider(),
             ) {
                 let (actions, then) = match problem.kind {
                     checks::Kind::SendAnyway(bypass) => (
@@ -1080,7 +1080,7 @@ impl crate::Mail {
             ..exo_editor::Settings::default()
         };
         let signature_on_replies = settings.include_signature_on_replies();
-        let outlook = self.account.is_outlook();
+        let provider = self.account.provider();
         let local_signature = self.account.local_signature().map(str::to_owned);
         let online = self.snapshot.connection.is_online();
         for open in &mut self.compose.drafts {
@@ -1095,7 +1095,7 @@ impl crate::Mail {
                 ..editor
             });
             open.body.signature_on_replies = signature_on_replies;
-            open.body.outlook = outlook;
+            open.body.provider = provider;
             open.body.local_signature.clone_from(&local_signature);
             open.sync.upload = self.account.upload(&open.id);
             open.sync.online = online;
@@ -1488,7 +1488,7 @@ impl crate::Mail {
                 else {
                     return;
                 };
-                match crate::format::failure::alert(reason, self.account.is_outlook()) {
+                match crate::format::failure::alert(reason, self.account.provider()) {
                     // The alert's See Message takes the send from there.
                     Some(text) => {
                         self.commands.hide_toast();

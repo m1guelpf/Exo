@@ -497,8 +497,9 @@ impl Worker {
                     }
                 }
             }
-            let loading =
-                self.backfilling.contains(&view.list) || (!self.synced && page.threads.is_empty());
+            let loading = !view.list.is_local()
+                && (self.backfilling.contains(&view.list)
+                    || (!self.synced && page.threads.is_empty()));
             let (contact, contact_brand) = match contact {
                 Some((email, thread_id, allowed, threads)) => (
                     Some((

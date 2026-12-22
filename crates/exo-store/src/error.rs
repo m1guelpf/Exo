@@ -27,6 +27,9 @@ pub enum Error {
     /// Microsoft Graph answered with an error that retrying won't fix, or retries ran out.
     #[error(transparent)]
     Outlook(outlook::Error),
+    /// iCloud Mail answered with an error that retrying won't fix, or retries ran out.
+    #[error(transparent)]
+    ICloud(icloud::Error),
     /// The account's store was made for another provider's account, so it isn't opened as this
     /// one's.
     #[error("{} holds a {found} account's mail", path.display())]
@@ -127,6 +130,9 @@ pub enum ProviderError {
     /// Microsoft Graph's error.
     #[error(transparent)]
     Outlook(#[from] outlook::Error),
+    /// iCloud Mail's error.
+    #[error(transparent)]
+    ICloud(#[from] icloud::Error),
 }
 
 impl ProviderError {
@@ -136,6 +142,8 @@ impl ProviderError {
         match self {
             Self::Gmail(error) => error.status(),
             Self::Outlook(error) => error.status(),
+            // Only its calendars and contacts are HTTP.
+            Self::ICloud(error) => error.status(),
         }
     }
 
@@ -144,6 +152,7 @@ impl ProviderError {
         match self {
             Self::Gmail(_) => "Gmail",
             Self::Outlook(_) => "Outlook",
+            Self::ICloud(_) => "iCloud",
         }
     }
 }
@@ -153,6 +162,7 @@ impl From<ProviderError> for Error {
         match error {
             ProviderError::Gmail(error) => Self::Gmail(error),
             ProviderError::Outlook(error) => Self::Outlook(error),
+            ProviderError::ICloud(error) => Self::ICloud(error),
         }
     }
 }

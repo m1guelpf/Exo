@@ -29,6 +29,7 @@ pub(crate) mod split_template;
 mod theme;
 
 use egui::{Context, Rect};
+use exo_auth::Provider;
 use exo_commands::{Command, Commands, LIST_AND_THREAD, Region};
 use exo_store::{ListId, RemoteContentBlocking, Theme};
 
@@ -378,7 +379,7 @@ impl Settings {
                         self.reminders = reminders::State::open(&account.settings().reminders, now);
                     }
                     Dialog::Signatures => {
-                        self.signatures = if account.is_outlook() {
+                        self.signatures = if account.provider().has_folders() {
                             signatures::State::open_outlook(account.local_signature())
                         } else {
                             signatures::State::open(&account.snapshot().aliases)
@@ -711,7 +712,7 @@ impl Settings {
         rem: f32,
         zero: bool,
         settings: &exo_store::Settings,
-        outlook: bool,
+        provider: Provider,
     ) -> Option<Action> {
         let quit_warning = self
             .quit_warning
@@ -728,7 +729,7 @@ impl Settings {
                 open_at_login: self.login_item.on(),
                 warn_before_quitting: quit_warning,
             },
-            outlook,
+            provider,
         )
     }
 
@@ -865,7 +866,7 @@ impl Settings {
                     self.dialog_open,
                     &self.blocked,
                     &senders,
-                    account.is_outlook(),
+                    account.provider(),
                 );
                 self.finish_dialog(response, Action::Blocked)
             }
@@ -1167,7 +1168,7 @@ pub fn register<A: Clone + 'static>(
     theme: Theme,
     email_notifications: bool,
     os: egui::os::OperatingSystem,
-    outlook: bool,
+    provider: Provider,
     wrap: impl Fn(Action) -> A,
 ) {
     let gear = |id: &'static str, title: &'static str, action: Action, score: f64| {
@@ -1199,16 +1200,18 @@ pub fn register<A: Clone + 'static>(
             "Calendar Notifications",
         ]),
     );
-    commands.add(
-        gear(
-            "BLOCK_SETTINGS",
-            "Blocked Senders",
-            Action::Open(Dialog::BlockedSenders),
-            0.95,
-        )
-        .aliases(["Settings"])
-        .operative_word("block"),
-    );
+    if provider.has_rules() {
+        commands.add(
+            gear(
+                "BLOCK_SETTINGS",
+                "Blocked Senders",
+                Action::Open(Dialog::BlockedSenders),
+                0.95,
+            )
+            .aliases(["Settings"])
+            .operative_word("block"),
+        );
+    }
     commands.add(
         gear(
             "PRIVACY_SETTINGS",
@@ -1312,7 +1315,11 @@ pub fn register<A: Clone + 'static>(
     commands.add(
         gear(
             "SIGNATURE_SETTINGS",
-            if outlook { "Signature" } else { "Signatures" },
+            if provider.has_folders() {
+                "Signature"
+            } else {
+                "Signatures"
+            },
             Action::Open(Dialog::Signatures),
             0.98,
         )

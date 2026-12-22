@@ -1,12 +1,13 @@
-//! Where refresh tokens live: the macOS Keychain, one item per account and per calendar grant.
+//! Where refresh tokens and app-specific passwords live: the macOS Keychain, one item per account
+//! and per calendar grant.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use crate::Error;
 
-/// Keeps one secret (a refresh token) per key: an account's [`Account::key`](crate::Account::key),
-/// or a calendar grant's.
+/// Keeps one secret (a refresh token or an app-specific password) per key: an account's
+/// [`Account::key`](crate::Account::key), or a calendar grant's.
 ///
 /// Calls are synchronous and may block, because the Keychain can ask the user to allow access
 /// (macOS asks again whenever an unsigned build changes). Keep them off the UI thread.
@@ -81,7 +82,8 @@ impl SecretStore for MemorySecrets {
 /// The login keychain: a generic password per grant, named as Keychain Access shows them.
 /// Microsoft grants live under `Exo Microsoft sign-in`: a mail account by its address, a calendar
 /// grant by its key. Google grants live under `Exo Google sign-in`: a mail account by its address,
-/// a calendar grant by its key.
+/// a calendar grant by its key. iCloud's app-specific passwords live under `Exo iCloud sign-in`, by
+/// the account's address.
 #[cfg(target_os = "macos")]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Keychain;
@@ -98,6 +100,7 @@ mod keychain {
 
     const GOOGLE: &str = "Exo Google sign-in";
     const MICROSOFT: &str = "Exo Microsoft sign-in";
+    const ICLOUD: &str = "Exo iCloud sign-in";
     /// `errSecItemNotFound`.
     const NOT_FOUND: i32 = -25300;
 
@@ -111,10 +114,12 @@ mod keychain {
             return match parse_key(calendar).0 {
                 Provider::Microsoft => (MICROSOFT, key),
                 Provider::Google => (GOOGLE, key),
+                Provider::ICloud => (ICLOUD, key),
             };
         }
         match parse_key(key) {
             (Provider::Microsoft, email) => (MICROSOFT, email),
+            (Provider::ICloud, email) => (ICLOUD, email),
             (Provider::Google, _) => (GOOGLE, key),
         }
     }
@@ -170,6 +175,13 @@ mod keychain {
             let ms_same_email = "calendar microsoft ada@example.com for ada@example.com";
             assert_eq!(item(ms_same_email), (MICROSOFT, ms_same_email));
             assert_ne!(item(ms_same_email), item("microsoft ada@example.com"));
+        }
+
+        #[test]
+        fn icloud_passwords_have_a_service_of_their_own() {
+            assert_eq!(item("icloud ada@icloud.com"), (ICLOUD, "ada@icloud.com"));
+            let calendar = "calendar cal@example.com for icloud ada@icloud.com";
+            assert_eq!(item(calendar), (GOOGLE, calendar));
         }
 
         #[test]

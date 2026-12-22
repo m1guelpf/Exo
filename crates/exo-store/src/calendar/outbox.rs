@@ -1015,7 +1015,7 @@ impl Store {
                     Some(key) => {
                         let provider = self.provider_for_account(key)?;
                         let cal = if calendar == "primary"
-                            || (provider.kind() == CalendarProviderKind::Microsoft
+                            || (provider.kind() != CalendarProviderKind::Google
                                 && calendar.eq_ignore_ascii_case(provider.email()))
                         {
                             self.primary_calendar_id(key)

@@ -50,12 +50,13 @@ enum GoogleConfig {
     Missing(MissingGoogle),
 }
 
-/// Who Exo is to Google and to Microsoft, and where they are.
+/// Who Exo is to Google and to Microsoft, and where they and iCloud Mail are.
 #[derive(Clone)]
 pub struct ClientConfig {
     google: GoogleConfig,
     endpoints: Endpoints,
     microsoft: MicrosoftClient,
+    icloud: icloud::Endpoints,
 }
 
 /// Leaves the secret out.
@@ -99,6 +100,7 @@ impl ClientConfig {
             }),
             endpoints,
             microsoft: MicrosoftClient::default(),
+            icloud: icloud::Endpoints::apple(),
         }
     }
 
@@ -110,6 +112,7 @@ impl ClientConfig {
             google: GoogleConfig::Missing(MissingGoogle { path, from_env }),
             endpoints: Endpoints::google(),
             microsoft: MicrosoftClient::default(),
+            icloud: icloud::Endpoints::apple(),
         }
     }
 
@@ -117,6 +120,15 @@ impl ClientConfig {
     #[must_use]
     pub fn with_microsoft(self, microsoft: MicrosoftClient) -> Self {
         Self { microsoft, ..self }
+    }
+
+    /// The same configuration, with iCloud Mail at `endpoints`, e.g. the mock servers'.
+    #[must_use]
+    pub fn with_icloud(self, endpoints: icloud::Endpoints) -> Self {
+        Self {
+            icloud: endpoints,
+            ..self
+        }
     }
 
     /// Reads the client file named by `EXO_GOOGLE_OAUTH_CLIENT`, or else
@@ -202,6 +214,12 @@ impl ClientConfig {
     #[must_use]
     pub fn microsoft(&self) -> &MicrosoftClient {
         &self.microsoft
+    }
+
+    /// iCloud Mail's servers.
+    #[must_use]
+    pub fn icloud(&self) -> &icloud::Endpoints {
+        &self.icloud
     }
 
     pub(crate) fn oauth(&self) -> Result<OAuthClient, MissingGoogle> {

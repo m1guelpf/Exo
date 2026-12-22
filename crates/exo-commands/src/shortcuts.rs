@@ -220,7 +220,19 @@ pub(crate) struct Shortcuts {
     /// is `⌘ enter`.
     send_and_done: bool,
     /// Whether the account is Outlook / Microsoft, switching wording and hiding Gmail-only rows.
-    outlook: bool,
+    mailbox: Mailbox,
+}
+
+/// Whose mail the account on screen has, for the sheet's wording.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mailbox {
+    /// Gmail, with its labels.
+    #[default]
+    Gmail,
+    /// Outlook, with its folders.
+    Outlook,
+    /// iCloud Mail, with its folders.
+    ICloud,
 }
 
 impl Shortcuts {
@@ -234,7 +246,7 @@ impl Shortcuts {
             open: true,
             focus: true,
             send_and_done: self.send_and_done,
-            outlook: self.outlook,
+            mailbox: self.mailbox,
             ..Self::default()
         };
     }
@@ -243,13 +255,13 @@ impl Shortcuts {
         self.send_and_done = on;
     }
 
-    pub(crate) fn set_outlook(&mut self, outlook: bool) {
-        self.outlook = outlook;
+    pub(crate) fn set_mailbox(&mut self, mailbox: Mailbox) {
+        self.mailbox = mailbox;
     }
 
     /// `section`'s rows as shown. With Send + Mark Done on, `Send` is hidden and `Send + Mark
-    /// Done` is on `⌘ enter`. Outlook accounts swap Gmail wording (`Flag`, `Delete`, `Mark as
-    /// Junk Email`, `Open Folder Menu`, `Go to Junk Email`, `Go to Deleted Items`, `Go to Folder …`),
+    /// Done` is on `⌘ enter`. Outlook and iCloud accounts swap Gmail wording (`Flag`, `Delete`,
+    /// `Open Folder Menu`, `Go to Folder …`, and their names for Spam and Trash),
     /// move `Move` and `[`/`]` into Conversations, and hide Gmail-only rows.
     fn rows(&self, section: &Section) -> Vec<(&'static str, &'static str)> {
         let mut out = Vec::with_capacity(section.rows.len() + 3);
@@ -257,7 +269,8 @@ impl Shortcuts {
             if self.send_and_done && name == "Send" {
                 continue;
             }
-            if self.outlook {
+            if self.mailbox != Mailbox::Gmail {
+                let icloud = self.mailbox == Mailbox::ICloud;
                 match (section.title, name) {
                     ("Navigation", "Open Label Menu") => {
                         out.push(("Open Folder Menu", keys));
@@ -274,17 +287,31 @@ impl Shortcuts {
                         continue;
                     }
                     ("Conversations", "Mark as Spam") => {
-                        out.push(("Mark as Junk Email", keys));
+                        out.push((
+                            if icloud {
+                                "Mark as Junk"
+                            } else {
+                                "Mark as Junk Email"
+                            },
+                            keys,
+                        ));
                         out.push(("Move to Archive, Next", "["));
                         out.push(("Move to Archive, Previous", "]"));
                         continue;
                     }
                     ("Folders", "Go to Starred" | "Go to Muted") => continue,
                     ("Folders", "Go to Spam") => {
-                        out.push(("Go to Junk Email", keys));
+                        out.push((
+                            if icloud {
+                                "Go to Junk"
+                            } else {
+                                "Go to Junk Email"
+                            },
+                            keys,
+                        ));
                         continue;
                     }
-                    ("Folders", "Go to Trash") => {
+                    ("Folders", "Go to Trash") if !icloud => {
                         out.push(("Go to Deleted Items", keys));
                         continue;
                     }
@@ -533,7 +560,7 @@ impl Shortcuts {
     fn visible_sections(&self) -> Vec<(&'static Section, Vec<bool>)> {
         SECTIONS
             .iter()
-            .filter(|section| !(self.outlook && section.title == "Labels"))
+            .filter(|section| !(self.mailbox != Mailbox::Gmail && section.title == "Labels"))
             .filter_map(|section| {
                 let rows = self.rows(section);
                 if rows.is_empty() {
@@ -640,7 +667,7 @@ mod tests {
     #[test]
     fn outlook_shortcuts_use_outlook_copy_and_hide_gmail_rows() {
         let mut sheet = Shortcuts::default();
-        sheet.set_outlook(true);
+        sheet.set_mailbox(Mailbox::Outlook);
         sheet.open();
         let sections = sheet.visible_sections();
         let titles: Vec<_> = sections.iter().map(|(section, _)| section.title).collect();
@@ -677,5 +704,28 @@ mod tests {
                 .any(|(name, _)| *name == "Go to Starred" || *name == "Go to Muted")
         );
         assert_eq!(rows_of("Filters"), [("Unread", "shift U")]);
+    }
+
+    #[test]
+    fn icloud_shortcuts_have_its_names_for_junk_and_trash() {
+        let mut sheet = Shortcuts::default();
+        sheet.set_mailbox(Mailbox::ICloud);
+        sheet.open();
+        let names: Vec<_> = sheet
+            .visible_sections()
+            .iter()
+            .flat_map(|(section, _)| sheet.rows(section))
+            .map(|(name, _)| name)
+            .collect();
+        for name in [
+            "Flag",
+            "Delete",
+            "Mark as Junk",
+            "Go to Junk",
+            "Go to Trash",
+        ] {
+            assert!(names.contains(&name), "{name} is listed");
+        }
+        assert!(!names.contains(&"Go to Deleted Items"));
     }
 }

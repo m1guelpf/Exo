@@ -3,6 +3,7 @@
 //! from either picker after a confirmation. Choices are remembered in `labels_last_used`, which
 //! both pickers list first.
 
+use exo_auth::Provider;
 use std::cmp::Ordering;
 
 use exo_commands::{Command, Commands, Hint, Region, SubPalette, Toast, ToastKind, command_score};
@@ -133,7 +134,7 @@ pub struct Pickers {
     /// The last block's undo token and what it blocked, which its undo unblocks.
     blocked: Option<(crate::account::UndoToken, String)>,
     /// Whether the account is Outlook/Microsoft (determines alert copy).
-    outlook: bool,
+    provider: Provider,
 }
 
 /// An alert the pickers show: a confirmation, or the offline alert.
@@ -212,10 +213,10 @@ struct Creation {
 }
 
 impl Pickers {
-    /// Picker state for an account (`outlook` selects Outlook copy on alerts).
-    pub(crate) fn new(outlook: bool) -> Self {
+    /// Picker state for an account (alerts name `provider`).
+    pub(crate) fn new(provider: Provider) -> Self {
         Self {
-            outlook,
+            provider,
             ..Self::default()
         }
     }
@@ -290,7 +291,11 @@ impl Pickers {
 
     /// Offers to block `from` for `thread`, which has nothing to unsubscribe from.
     pub(crate) fn confirm_block_instead(&mut self, from: String, thread: String) {
-        let verb = if self.outlook { "delete" } else { "trash" };
+        let verb = if self.provider.has_folders() {
+            "delete"
+        } else {
+            "trash"
+        };
         let text = format!(
             "There isn't an unsubscribe link here.\n\nWould you like to block instead? This will {verb} all messages, including any future messages, from {}.",
             exo_ui::wbrise(&from)
@@ -350,19 +355,22 @@ impl Pickers {
         });
     }
 
-    /// Calendar refused an invite card's answer. The alert offers to try in Gmail or Outlook, or
+    /// Calendar refused an invite card's answer. The alert offers to try in the provider's own app, or
     /// to go to the conversation.
     pub(crate) fn rsvp_failed(&mut self, thread: String) {
-        let (text, open) = if self.outlook {
-            (
+        let (text, open) = match self.provider {
+            Provider::Microsoft => (
                 "We couldn't RSVP due to an error in Outlook. Please try opening this message in Outlook to save your RSVP.".to_owned(),
                 "Open in Outlook",
-            )
-        } else {
-            (
+            ),
+            Provider::ICloud => (
+                "We couldn't RSVP due to an error in iCloud. Please try opening this message in iCloud Mail to save your RSVP.".to_owned(),
+                "Open in iCloud",
+            ),
+            Provider::Google => (
                 "We couldn't RSVP due to an error in Gmail. Please try opening this message in Gmail to save your RSVP.".to_owned(),
                 "Open in Gmail",
-            )
+            ),
         };
         self.alert = Some(Alert {
             title: "Sorry!".into(),
@@ -479,7 +487,7 @@ pub fn move_palette(
     labels: &[Label],
     unified: bool,
     recent: std::collections::BTreeMap<String, String>,
-    outlook: bool,
+    provider: Provider,
 ) -> SubPalette<commands::Action> {
     let built_in = [
         "SH_IMPORTANT",
@@ -489,11 +497,11 @@ pub fn move_palette(
         "SPAM",
         "SH_ARCHIVED",
     ]
-    .map(|id| (id.to_owned(), label_name(id, labels, outlook).to_owned()));
+    .map(|id| (id.to_owned(), label_name(id, labels, provider).to_owned()));
     let destinations: Vec<(String, String)> = built_in
         .into_iter()
         .chain(
-            crate::lists::listed_labels_for(labels, outlook)
+            crate::lists::listed_labels_for(labels, provider)
                 .map(|label| (label.id.clone(), label.name.clone())),
         )
         .collect();
@@ -542,7 +550,7 @@ pub fn move_palette(
     .footer(move |query| {
         let query = query.trim();
         creatable(query, names.iter().map(String::as_str))
-            .then(|| create_row(query, footer_threads.clone(), Some(from.clone()), outlook))
+            .then(|| create_row(query, footer_threads.clone(), Some(from.clone()), provider))
     })
 }
 
@@ -556,7 +564,7 @@ pub fn label_palette(
 ) -> SubPalette<commands::Action> {
     let candidates: Vec<(String, String)> = std::iter::once((
         "STARRED".to_owned(),
-        label_name("STARRED", labels, false).to_owned(),
+        label_name("STARRED", labels, Provider::Google).to_owned(),
     ))
     .chain(crate::lists::listed_labels(labels).map(|label| (label.id.clone(), label.name.clone())))
     .collect();
@@ -617,7 +625,7 @@ pub fn label_palette(
     .footer(move |query| {
         let query = query.trim();
         creatable(query, names.iter().map(String::as_str))
-            .then(|| create_row(query, ids.clone(), None, false))
+            .then(|| create_row(query, ids.clone(), None, Provider::Google))
     })
 }
 
@@ -669,14 +677,18 @@ fn create_row(
     name: &str,
     threads: Vec<String>,
     moving: Option<Option<String>>,
-    outlook: bool,
+    provider: Provider,
 ) -> Command<commands::Action> {
     let action = Action::Create {
         name: name.to_owned(),
         threads,
         moving,
     };
-    let kind = if outlook { "folder" } else { "label" };
+    let kind = if provider.has_folders() {
+        "folder"
+    } else {
+        "label"
+    };
     Command::new(
         "CREATE_LABEL",
         format!("Create {kind} “{name}”"),
@@ -687,7 +699,7 @@ fn create_row(
 impl Mail {
     /// Carries out a picker's `action`.
     pub(crate) fn pick(&mut self, action: Action, now: f64) {
-        let outlook = self.account.is_outlook();
+        let provider = self.account.provider();
         match action {
             Action::OpenMove => {
                 let threads = crate::actionable(self.thread.as_ref(), &self.inbox)
@@ -701,11 +713,11 @@ impl Mail {
                     &self.snapshot.labels,
                     settings.unified_inbox,
                     settings.labels_last_used.clone(),
-                    outlook,
+                    provider,
                 );
                 self.commands.open_sub_palette(palette);
             }
-            Action::OpenLabel if outlook => {}
+            Action::OpenLabel if provider.has_folders() => {}
             Action::OpenLabel => {
                 let threads = crate::actionable(self.thread.as_ref(), &self.inbox);
                 let palette = label_palette(
@@ -715,9 +727,11 @@ impl Mail {
                 );
                 self.commands.open_sub_palette(palette);
             }
-            // One conversation going to Important or Other first asks whether it's just this one.
+            // One conversation going to Important or Other first asks whether it's just this one,
+            // unless its sender's mail can't be moved.
             Action::Move(to)
-                if matches!(to.as_str(), "SH_IMPORTANT" | "SH_OTHER")
+                if provider.has_rules()
+                    && matches!(to.as_str(), "SH_IMPORTANT" | "SH_OTHER")
                     && self.has_actionable_sender() =>
             {
                 self.pick(Action::OpenImportantOrOther(to == "SH_OTHER"), now)
@@ -733,6 +747,9 @@ impl Mail {
                     if other { "SH_OTHER" } else { "SH_IMPORTANT" }.to_owned(),
                     now,
                 );
+            }
+            Action::OpenImportantOrOther(other) if !provider.has_rules() => {
+                self.pick(Action::MoveConversation(other), now)
             }
             Action::OpenImportantOrOther(other) => {
                 let name = if other { "Other" } else { "Important" };
@@ -762,7 +779,7 @@ impl Mail {
                     rows.push(row(&sender.email, false));
                     // Outlook Focused Inbox overrides apply per sender address, not to bare
                     // domains.
-                    if !outlook
+                    if !provider.has_folders()
                         && let Some(domain) = sender
                             .domain
                             .filter(|domain| !crate::format::names::is_popular_domain(domain))
@@ -787,7 +804,7 @@ impl Mail {
             }
             Action::RemoveLabel(id) => {
                 let text = (id == "INBOX")
-                    .then(|| crate::triage_copy::toast(&Mutation::MarkDone, &[], outlook));
+                    .then(|| crate::triage_copy::toast(&Mutation::MarkDone, &[], provider));
                 let ids = self.actionable_ids();
                 self.triage_threads(&ids, Mutation::RemoveLabel(id), text, 0, now);
             }
@@ -797,7 +814,7 @@ impl Mail {
                 moving,
             } => {
                 self.commands.close_palette();
-                let (title, noun) = if outlook {
+                let (title, noun) = if provider.has_folders() {
                     ("Create Folder", "folder")
                 } else {
                     ("Create Label", "label")
@@ -815,7 +832,7 @@ impl Mail {
                     })),
                 });
             }
-            Action::MarkSpam if outlook => self.triage(Mutation::Spam, now),
+            Action::MarkSpam if provider.has_folders() => self.triage(Mutation::Spam, now),
             Action::MarkSpam => {
                 let threads = crate::actionable(self.thread.as_ref(), &self.inbox);
                 let reportable = matches!(threads[..], [thread] if !thread.has_label("SPAM"))
@@ -832,7 +849,11 @@ impl Mail {
                     return;
                 };
                 self.commands.close_palette();
-                let verb = if outlook { "Delete" } else { "Trash" };
+                let verb = if provider.has_folders() {
+                    "Delete"
+                } else {
+                    "Trash"
+                };
                 self.pickers.alert = Some(Alert {
                     title: if domain {
                         "Block domain"
@@ -850,7 +871,7 @@ impl Mail {
                     then: Some(Then::Block { from, thread, spam }),
                 });
             }
-            Action::MoveSender { domain: true, .. } if outlook => {}
+            Action::MoveSender { domain: true, .. } if provider.has_folders() => {}
             Action::MoveSender {
                 from,
                 domain,
@@ -878,7 +899,7 @@ impl Mail {
                 });
             }
             Action::RemoveFromList(direction) => self.remove_from_list(direction, now),
-            Action::RemoveAll if outlook => {}
+            Action::RemoveAll if provider.has_folders() => {}
             Action::RemoveAll => self.remove_all_labels(now),
             Action::Alert(index) => {
                 let Some(alert) = self.pickers.alert.take() else {
@@ -907,10 +928,10 @@ impl Mail {
                         self.request = Some(crate::accounts::Request::SignOut(email))
                     }
                     (0, Some(Then::RsvpFailed(thread))) => {
-                        let app = if outlook {
-                            crate::google_apps::App::Outlook
-                        } else {
-                            crate::google_apps::App::Message(thread)
+                        let app = match provider {
+                            Provider::Google => crate::google_apps::App::Message(thread),
+                            Provider::Microsoft => crate::google_apps::App::Outlook,
+                            Provider::ICloud => crate::google_apps::App::ICloud,
                         };
                         self.open_url(&app.url(self.account.email(), &crate::compose::uuid_v4()));
                     }
@@ -1112,7 +1133,7 @@ impl Mail {
             from.as_deref(),
             &to,
             &self.snapshot.labels,
-            self.account.is_outlook(),
+            self.account.provider(),
         );
         let blocked = match to.as_str() {
             "INBOX" => Some("Inbox"),
@@ -1157,10 +1178,10 @@ impl Mail {
             return;
         }
         let ids: Vec<String> = threads.iter().map(|thread| thread.id.clone()).collect();
-        let outlook = self.account.is_outlook();
+        let provider = self.account.provider();
         let text = match label.as_str() {
             "INBOX" => "Marked as Done.".to_owned(),
-            label => match label_name(label, &self.snapshot.labels, outlook) {
+            label => match label_name(label, &self.snapshot.labels, provider) {
                 "" => "Removed from label.".to_owned(),
                 name => format!("Removed from {name}."),
             },
@@ -1251,7 +1272,7 @@ impl Mail {
                 });
             }
             _ => {
-                let message = if self.account.is_outlook() {
+                let message = if self.account.provider().has_folders() {
                     "Sorry! Failed to create folder."
                 } else {
                     "Sorry! Failed to create label."
@@ -1372,7 +1393,7 @@ mod tests {
             &labels(),
             true,
             Default::default(),
-            false,
+            Provider::Google,
         );
         assert_eq!(
             titles(&palette, ""),
@@ -1393,7 +1414,7 @@ mod tests {
             &labels(),
             false,
             Default::default(),
-            false,
+            Provider::Google,
         );
         assert_eq!(titles(&split, "")[..4], ["Spam", "Trash", "Done", "Other"]);
     }
@@ -1408,7 +1429,7 @@ mod tests {
             &list,
             true,
             Default::default(),
-            true,
+            Provider::Microsoft,
         );
         let shown = titles(&palette, "");
         assert_eq!(shown[..3], ["Junk Email", "Deleted Items", "Done"]);
@@ -1429,7 +1450,7 @@ mod tests {
             &labels(),
             true,
             recent,
-            false,
+            Provider::Google,
         );
         assert_eq!(
             titles(&palette, "")[..3],
@@ -1449,40 +1470,46 @@ mod tests {
     fn move_toasts_say_when_threads_leave_the_inbox() {
         let labels = labels();
         assert_eq!(
-            move_toast(Some("INBOX"), "Label_1", &labels, false),
+            move_toast(Some("INBOX"), "Label_1", &labels, Provider::Google),
             "Moved and Marked Done."
         );
         assert_eq!(
-            move_toast(Some("INBOX"), "TRASH", &labels, false),
+            move_toast(Some("INBOX"), "TRASH", &labels, Provider::Google),
             "Moved and Marked Done."
         );
         assert_eq!(
-            move_toast(Some("SH_ARCHIVED"), "Label_1", &labels, false),
+            move_toast(Some("SH_ARCHIVED"), "Label_1", &labels, Provider::Google),
             "Moved to Projects."
         );
         assert_eq!(
-            move_toast(Some("Label_2"), "SH_ARCHIVED", &labels, false),
+            move_toast(Some("Label_2"), "SH_ARCHIVED", &labels, Provider::Google),
             "Moved and Marked Done."
         );
         assert_eq!(
-            move_toast(Some("SH_IMPORTANT"), "SH_OTHER", &labels, false),
+            move_toast(Some("SH_IMPORTANT"), "SH_OTHER", &labels, Provider::Google),
             "Moved to Other."
         );
         assert_eq!(
-            move_toast(Some("SH_SNOOZED"), "INBOX", &labels, false),
+            move_toast(Some("SH_SNOOZED"), "INBOX", &labels, Provider::Google),
             "Reminder removed and moved to Inbox."
         );
         assert_eq!(
-            crate::triage_copy::move_text(Some("SH_SNOOZED"), "Label_1", &labels, true, false),
+            crate::triage_copy::move_text(
+                Some("SH_SNOOZED"),
+                "Label_1",
+                &labels,
+                true,
+                Provider::Google
+            ),
             "Reminder removed and moving to Projects."
         );
         assert_eq!(
-            move_toast(Some("SH_SNOOZED"), "SH_ARCHIVED", &labels, false),
+            move_toast(Some("SH_SNOOZED"), "SH_ARCHIVED", &labels, Provider::Google),
             "Moved and Marked Done.",
             "done comes first"
         );
         assert_eq!(
-            move_toast(Some("Label_2"), "SPAM", &labels, false),
+            move_toast(Some("Label_2"), "SPAM", &labels, Provider::Google),
             "Marked as Spam."
         );
     }

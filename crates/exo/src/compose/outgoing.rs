@@ -118,6 +118,7 @@ fn resolve_from(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use exo_auth::Provider;
     use exo_store::DraftAction;
 
     /// mail-builder writes 7-bit MIME.
@@ -226,7 +227,7 @@ mod tests {
     #[test]
     fn outlook_compose_appends_local_signature_and_omits_it_on_replies_when_off() {
         let mut new = open(DraftAction::Compose);
-        new.body.outlook = true;
+        new.body.provider = Provider::Microsoft;
         new.body.local_signature = Some("<div>Best, Maya</div>".into());
         new.body.signature_on_replies = false;
         let sent = html(&new, &[]);
@@ -236,7 +237,7 @@ mod tests {
         );
 
         let mut reply = open(DraftAction::Reply);
-        reply.body.outlook = true;
+        reply.body.provider = Provider::Microsoft;
         reply.body.local_signature = Some("<div>Best, Maya</div>".into());
         reply.body.signature_on_replies = true;
         assert!(html(&reply, &[]).contains("Best, Maya"));

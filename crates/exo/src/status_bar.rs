@@ -4,6 +4,7 @@
 //! The offline bar says what's down and what Exo does meanwhile. The Out of Office bar says how
 //! to turn replies off.
 
+use exo_auth::Provider;
 use exo_store::{Connection, Outage};
 use exo_ui::{MessageBarColor, MessageBarRun};
 
@@ -20,8 +21,8 @@ pub struct StatusBar {
 
 impl StatusBar {
     /// The bar for `connection`, if something's down. `week` is whether the calendar's week view
-    /// is open, and `outlook` selects Outlook / Microsoft copy.
-    pub fn offline(connection: &Connection, week: bool, outlook: bool) -> Option<Self> {
+    /// is open, and `provider` is the account's, which it names.
+    pub fn offline(connection: &Connection, week: bool, provider: Provider) -> Option<Self> {
         let text = MessageBarRun::Text;
         let link = MessageBarRun::Link;
         let offline = if week {
@@ -29,10 +30,10 @@ impl StatusBar {
         } else {
             "Messages will send and receive when next online."
         };
-        let catch_up = if outlook {
-            "Exo will work offline and catch up when Outlook responds."
-        } else {
-            "Exo will work offline and catch up when Gmail responds."
+        let catch_up = match provider {
+            Provider::Google => "Exo will work offline and catch up when Gmail responds.",
+            Provider::Microsoft => "Exo will work offline and catch up when Outlook responds.",
+            Provider::ICloud => "Exo will work offline and catch up when iCloud responds.",
         };
         let (title, description, next, color) = match connection.outage? {
             Outage::Offline => (
@@ -41,7 +42,7 @@ impl StatusBar {
                 vec![text(offline)],
                 MessageBarColor::Blue,
             ),
-            Outage::Auth if outlook => (
+            Outage::Auth if provider == Provider::Microsoft => (
                 "Offline",
                 "Sorry! Microsoft OAuth is not responding right now.",
                 vec![text(
@@ -49,7 +50,7 @@ impl StatusBar {
                 )],
                 MessageBarColor::Blue,
             ),
-            Outage::Auth => (
+            Outage::Auth if provider == Provider::Google => (
                 "Offline",
                 "Sorry! Google OAuth is not responding right now.",
                 vec![text(
@@ -57,35 +58,44 @@ impl StatusBar {
                 )],
                 MessageBarColor::Blue,
             ),
-            Outage::Gmail if outlook => (
+            // iCloud has no sign-in service apart from its mail.
+            Outage::Auth | Outage::Gmail => (
                 "Offline",
-                "Outlook is not responding right now.",
-                vec![text(catch_up)],
-                MessageBarColor::Blue,
-            ),
-            Outage::Gmail => (
-                "Offline",
-                "Gmail is not responding right now.",
+                match provider {
+                    Provider::Google => "Gmail is not responding right now.",
+                    Provider::Microsoft => "Outlook is not responding right now.",
+                    Provider::ICloud => "iCloud is not responding right now.",
+                },
                 vec![text(catch_up)],
                 MessageBarColor::Blue,
             ),
             Outage::Throttled => (
                 "Note",
-                if outlook {
-                    "Outlook is temporarily throttling requests."
-                } else {
-                    "Gmail is temporarily throttling requests."
+                match provider {
+                    Provider::Google => "Gmail is temporarily throttling requests.",
+                    Provider::Microsoft => "Outlook is temporarily throttling requests.",
+                    Provider::ICloud => "iCloud is temporarily throttling requests.",
                 },
                 vec![text(catch_up)],
                 MessageBarColor::Blue,
             ),
             // Fatal: red.
-            Outage::GmailDisabled if outlook => (
+            Outage::GmailDisabled if provider == Provider::Microsoft => (
                 "Error",
                 "Your Outlook account has been disabled.",
                 vec![
                     text("Please open "),
                     link("outlook.office.com", "https://outlook.office.com"),
+                    text(" for more information."),
+                ],
+                MessageBarColor::Red,
+            ),
+            Outage::GmailDisabled if provider == Provider::ICloud => (
+                "Error",
+                "Your iCloud Mail account has been disabled.",
+                vec![
+                    text("Please open "),
+                    link("icloud.com/mail", "https://www.icloud.com/mail"),
                     text(" for more information."),
                 ],
                 MessageBarColor::Red,
@@ -138,14 +148,14 @@ impl StatusBar {
 mod tests {
     use super::*;
 
-    fn bar(outage: Outage, outlook: bool) -> StatusBar {
+    fn bar(outage: Outage, provider: Provider) -> StatusBar {
         StatusBar::offline(
             &Connection {
                 outage: Some(outage),
                 disk_low: false,
             },
             false,
-            outlook,
+            provider,
         )
         .expect("a bar")
     }
@@ -153,10 +163,10 @@ mod tests {
     #[test]
     fn each_outage_has_its_copy() {
         assert_eq!(
-            StatusBar::offline(&Connection::default(), false, false),
+            StatusBar::offline(&Connection::default(), false, Provider::Google),
             None
         );
-        let offline = bar(Outage::Offline, false);
+        let offline = bar(Outage::Offline, Provider::Google);
         assert_eq!(
             (offline.title, offline.text().as_str()),
             (
@@ -165,22 +175,26 @@ mod tests {
             )
         );
         assert_eq!(
-            bar(Outage::Auth, false).text(),
+            bar(Outage::Auth, Provider::Google).text(),
             "Sorry! Google OAuth is not responding right now. Exo will reconnect automatically when Google responds."
         );
         assert_eq!(
-            bar(Outage::Auth, true).text(),
+            bar(Outage::Auth, Provider::Microsoft).text(),
             "Sorry! Microsoft OAuth is not responding right now. Exo will reconnect automatically when Microsoft responds."
         );
         assert_eq!(
-            bar(Outage::Gmail, false).text(),
+            bar(Outage::Gmail, Provider::Google).text(),
             "Gmail is not responding right now. Exo will work offline and catch up when Gmail responds."
         );
         assert_eq!(
-            bar(Outage::Gmail, true).text(),
+            bar(Outage::Gmail, Provider::Microsoft).text(),
             "Outlook is not responding right now. Exo will work offline and catch up when Outlook responds."
         );
-        let throttled = bar(Outage::Throttled, false);
+        assert_eq!(
+            bar(Outage::Gmail, Provider::ICloud).text(),
+            "iCloud is not responding right now. Exo will work offline and catch up when iCloud responds."
+        );
+        let throttled = bar(Outage::Throttled, Provider::Google);
         assert_eq!(
             (throttled.title, throttled.text().as_str()),
             (
@@ -188,7 +202,7 @@ mod tests {
                 "Gmail is temporarily throttling requests. Exo will work offline and catch up when Gmail responds."
             )
         );
-        let disabled = bar(Outage::GmailDisabled, false);
+        let disabled = bar(Outage::GmailDisabled, Provider::Google);
         assert_eq!(
             (disabled.title, disabled.color),
             ("Error", MessageBarColor::Red)
@@ -205,7 +219,7 @@ mod tests {
             outage: Some(Outage::Offline),
             disk_low: false,
         };
-        let week = StatusBar::offline(&offline, true, false).expect("a bar");
+        let week = StatusBar::offline(&offline, true, Provider::Google).expect("a bar");
         assert_eq!(
             week.text(),
             "Good news: Exo works offline! Events will sync when next online. Your updates may overwrite changes from others."
@@ -216,7 +230,7 @@ mod tests {
                 ..offline
             },
             false,
-            false,
+            Provider::Google,
         )
         .expect("a bar");
         assert_eq!(
@@ -229,7 +243,7 @@ mod tests {
                 disk_low: true,
             },
             false,
-            false,
+            Provider::Google,
         )
         .expect("a bar");
         assert!(

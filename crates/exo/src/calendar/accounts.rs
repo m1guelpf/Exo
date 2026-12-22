@@ -10,31 +10,26 @@ use crate::thread::invite::{Invite, Response};
 
 /// Provider of a `settings.calendar_accounts` entry.
 fn calendar_account_provider(key: &str, account: &CalendarAccount) -> CalendarProviderKind {
-    let (parsed, _) = CalendarProviderKind::parse_account_key(key);
-    if parsed == CalendarProviderKind::Microsoft || account.provider == "microsoft" {
-        CalendarProviderKind::Microsoft
-    } else {
-        CalendarProviderKind::Google
+    match CalendarProviderKind::parse_account_key(key).0 {
+        CalendarProviderKind::Google if account.provider == "microsoft" => {
+            CalendarProviderKind::Microsoft
+        }
+        parsed => parsed,
     }
 }
 
 /// The winning signed-in `(account_key, provider)` for `email` under `settings`: the primary mail
-/// account always wins for `own_email`; otherwise the first authed entry matching `email` in
-/// `settings.calendar_accounts`.
+/// account, whose calendars are `own_calendars`' kind, always wins for `own_email`; otherwise the
+/// first authed entry matching `email` in `settings.calendar_accounts`.
 fn winning_account_for_email(
     settings: &Settings,
     own_key: &str,
     own_email: &str,
-    own_outlook: bool,
+    own_calendars: CalendarProviderKind,
     email: &str,
 ) -> Option<(String, CalendarProviderKind)> {
     if email.eq_ignore_ascii_case(own_email) {
-        let provider = if own_outlook {
-            CalendarProviderKind::Microsoft
-        } else {
-            CalendarProviderKind::Google
-        };
-        return Some((own_key.to_owned(), provider));
+        return Some((own_key.to_owned(), own_calendars));
     }
     settings
         .calendar_accounts
@@ -49,10 +44,10 @@ fn outlook_emails_for(
     settings: &Settings,
     own_key: &str,
     own_email: &str,
-    own_outlook: bool,
+    own_calendars: CalendarProviderKind,
 ) -> Vec<String> {
     let mut emails = Vec::new();
-    if own_outlook {
+    if own_calendars == CalendarProviderKind::Microsoft {
         emails.push(own_email.to_owned());
     }
     for (key, account) in &settings.calendar_accounts {
@@ -65,7 +60,7 @@ fn outlook_emails_for(
             continue;
         }
         if matches!(
-            winning_account_for_email(settings, own_key, own_email, own_outlook, addr),
+            winning_account_for_email(settings, own_key, own_email, own_calendars, addr),
             Some((_, CalendarProviderKind::Microsoft))
         ) {
             emails.push(addr.to_owned());
@@ -86,8 +81,13 @@ pub(crate) enum SignInFor {
 }
 
 impl crate::Mail {
+    /// Whose calendars the mail account has.
+    fn own_calendars(&self) -> CalendarProviderKind {
+        CalendarProviderKind::parse_account_key(self.account.key()).0
+    }
+
     /// The primary calendar's ID for the mail account: its loaded primary calendar ID, or
-    /// `"primary"` on Outlook / the account email on Google before calendars finish loading.
+    /// the account email on Google / `"primary"` elsewhere before calendars finish loading.
     pub(super) fn calendar_primary_id(&self) -> String {
         let own_key = self.account.key();
         if let Some(found) = self
@@ -101,10 +101,10 @@ impl crate::Mail {
         {
             return found.calendar.id.clone();
         }
-        if self.account.is_outlook() {
-            "primary".to_owned()
-        } else {
+        if self.own_calendars() == CalendarProviderKind::Google {
             self.account.email().to_owned()
+        } else {
+            "primary".to_owned()
         }
     }
 
@@ -226,7 +226,7 @@ impl crate::Mail {
             self.account.settings(),
             self.account.key(),
             self.account.email(),
-            self.account.is_outlook(),
+            self.own_calendars(),
         )
     }
 
@@ -241,15 +241,15 @@ impl crate::Mail {
 
     /// Resolves `(calendar_id, account_key)` for answering `invite` via `RespondToInvite`.
     /// Prefers the primary calendar ID of the winning signed-in account (using the mail account
-    /// first when both providers share an address), falling back to `"primary"` on Microsoft when
-    /// calendars have not finished loading yet.
+    /// first when both providers share an address), falling back to `"primary"` on Microsoft
+    /// and iCloud when calendars have not finished loading yet.
     pub(crate) fn calendar_invite_target(&self, invite: &Invite) -> (String, Option<String>) {
         let email = self.calendar_invite_account(invite);
         let winner = winning_account_for_email(
             self.account.settings(),
             self.account.key(),
             self.account.email(),
-            self.account.is_outlook(),
+            self.own_calendars(),
             &email,
         );
         let data = self.account.calendar().data();
@@ -263,8 +263,10 @@ impl crate::Mail {
                 return (found.calendar.id.clone(), Some(winner_key));
             }
             let calendar_id = match provider {
-                CalendarProviderKind::Microsoft => "primary".to_owned(),
                 CalendarProviderKind::Google => email,
+                CalendarProviderKind::Microsoft | CalendarProviderKind::ICloud => {
+                    "primary".to_owned()
+                }
             };
             return (calendar_id, Some(winner_key));
         }
@@ -409,7 +411,12 @@ mod tests {
         );
 
         assert_eq!(
-            outlook_emails_for(&settings, "alice@company.com", "alice@company.com", false),
+            outlook_emails_for(
+                &settings,
+                "alice@company.com",
+                "alice@company.com",
+                CalendarProviderKind::Google
+            ),
             vec!["dana@company.com"]
         );
         assert_eq!(
@@ -417,7 +424,7 @@ mod tests {
                 &settings,
                 "alice@company.com",
                 "alice@company.com",
-                false,
+                CalendarProviderKind::Google,
                 "alice@company.com"
             ),
             Some(("alice@company.com".into(), CalendarProviderKind::Google))
@@ -427,7 +434,7 @@ mod tests {
                 &settings,
                 "alice@company.com",
                 "alice@company.com",
-                false,
+                CalendarProviderKind::Google,
                 "dana@company.com"
             ),
             Some((
@@ -440,7 +447,7 @@ mod tests {
                 &settings,
                 "alice@company.com",
                 "alice@company.com",
-                false,
+                CalendarProviderKind::Google,
                 "bob@company.com"
             ),
             None
@@ -452,7 +459,7 @@ mod tests {
                 &settings,
                 "microsoft alice@company.com",
                 "alice@company.com",
-                true
+                CalendarProviderKind::Microsoft
             ),
             vec!["alice@company.com", "dana@company.com"]
         );

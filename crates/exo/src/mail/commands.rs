@@ -72,8 +72,12 @@ impl Mail {
     }
 
     fn register_settings_commands(&mut self, ctx: &egui::Context) {
-        let outlook = self.account.is_outlook();
-        self.commands.set_outlook(outlook);
+        let provider = self.account.provider();
+        self.commands.set_mailbox(match provider {
+            exo_auth::Provider::Google => exo_commands::Mailbox::Gmail,
+            exo_auth::Provider::Microsoft => exo_commands::Mailbox::Outlook,
+            exo_auth::Provider::ICloud => exo_commands::Mailbox::ICloud,
+        });
         let email_notifications = self
             .account
             .settings()
@@ -83,7 +87,7 @@ impl Mail {
             self.account.settings().theme,
             email_notifications,
             ctx.os(),
-            outlook,
+            provider,
             Action::Settings,
         );
         settings::register_triage(
@@ -125,7 +129,7 @@ impl Mail {
             (self.actionable_sender(), self.own_domains())
         };
         let account_settings = self.account.settings();
-        let outlook = self.account.is_outlook();
+        let provider = self.account.provider();
         commands::register(
             &mut self.commands,
             &commands::Context {
@@ -139,7 +143,7 @@ impl Mail {
                 sender: sender.as_ref(),
                 own_domains: &own_domains,
                 exact: self.thread.is_some() || self.inbox.is_exact(),
-                outlook,
+                provider,
             },
         );
         if let Some(marks_done) = self.rsvp_rows().filter(|_| self.compose.pane().is_none()) {
@@ -153,7 +157,7 @@ impl Mail {
         filter::register(
             &mut self.commands,
             self.thread.is_none() && self.compose.pane().is_none(),
-            outlook,
+            provider,
         );
         let visible_splits = splits::tabs(account_settings, &self.list, &self.snapshot.counts)
             .iter()
@@ -287,7 +291,7 @@ impl Mail {
         google_apps::register(
             &mut self.commands,
             self.thread.as_ref().and_then(google_apps::target),
-            self.account.is_outlook(),
+            self.account.provider(),
         );
         links::register(
             &mut self.commands,
@@ -313,7 +317,9 @@ impl Mail {
             self.account.settings().reduce_motion,
         );
         self.register_new_split();
-        out_of_office::register(&mut self.commands, &self.out_of_office);
+        if self.account.provider().has_rules() {
+            out_of_office::register(&mut self.commands, &self.out_of_office);
+        }
         self.settings
             .register_escape(&mut self.commands, Action::Settings);
     }

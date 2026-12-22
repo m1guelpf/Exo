@@ -7,6 +7,7 @@
 //! own labels.
 
 pub(crate) mod gmail;
+pub(crate) mod icloud;
 pub(crate) mod outlook;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -22,7 +23,7 @@ use crate::connection::{Connection, Outage};
 use crate::contacts::{PhotoMetadata, ProviderContacts};
 use crate::db::{AttachmentRow, BodyRow, CursorRow, MessageRow};
 use crate::drafts::SendFailure;
-use crate::error::{ProviderError, Result};
+use crate::error::{Error, ProviderError, Result};
 use crate::ids::{ListId, ThreadId};
 use crate::model::{Alias, Label};
 use crate::mutation::Step;
@@ -51,6 +52,11 @@ pub(crate) trait Provider: Send + Sync {
     /// The account's labels, with Exo's markers made first where the provider keeps them as
     /// labels.
     fn labels(&self) -> BoxFuture<'_, Result<Labels>>;
+
+    /// Makes the user's label `name`, or folder where the provider has those.
+    fn create_label<'a>(&'a self, _name: &'a str) -> BoxFuture<'a, Result<Label>> {
+        Box::pin(async { Err(Error::Unsupported("Labels")) })
+    }
 
     /// Who the account is.
     fn account(&self) -> BoxFuture<'_, Result<Account>>;

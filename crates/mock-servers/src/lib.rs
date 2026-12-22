@@ -1,7 +1,8 @@
 //! A mock of the Google APIs Exo uses (Gmail v1, Calendar v3, People v1, OAuth 2.0), serving
 //! Google's paths and wire format from one origin, backed by in-memory state seeded from a
 //! deterministic fixture mailbox. The same origin serves that mailbox as Microsoft Graph v1.0
-//! (`/v1.0/`) with the Microsoft identity platform's sign-in (`/{tenant}/oauth2/v2.0/`).
+//! (`/v1.0/`) with the Microsoft identity platform's sign-in (`/{tenant}/oauth2/v2.0/`), and
+//! [`ICloudServer`] serves it as iCloud, over IMAP, SMTP, CalDAV and CardDAV.
 //!
 //! ```no_run
 //! # async fn demo() -> std::io::Result<()> {
@@ -19,6 +20,7 @@ mod error;
 mod fixtures;
 mod graph;
 mod http;
+mod icloud;
 mod mail;
 mod oauth;
 mod people;
@@ -31,6 +33,7 @@ use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
 pub use graph::{CONSUMER_TENANT, TENANT};
+pub use icloud::{Extensions, Failure, Held, ICLOUD_PASSWORD, ICloudFault, ICloudServer, Sent};
 pub use oauth::DEV_ACCESS_TOKEN;
 pub use world::{Config, parse_time};
 

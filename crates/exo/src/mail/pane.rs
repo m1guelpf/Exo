@@ -181,18 +181,18 @@ impl Mail {
         }
         // The pane's body, first match wins: the multi-select shortcuts, the Go to…
         // panel while a `g` sequence is pending, then the contact.
-        let outlook = self.account.is_outlook();
+        let provider = self.account.provider();
         let panel = if self.inbox.is_selecting() {
             Some(shortcuts_pane::Panel::MultiSelect {
                 select_all: self.inbox.is_select_all_mode(),
-                outlook,
+                provider,
             })
         } else {
             self.commands
                 .go_menu_visible()
                 .then_some(shortcuts_pane::Panel::GoTo {
                     unified: self.account.settings().unified_inbox,
-                    outlook,
+                    provider,
                 })
         };
         match panel {
@@ -200,7 +200,7 @@ impl Mail {
             None if self.settings.visible() => {
                 if let Some(action) =
                     self.settings
-                        .show_menu(ui, pane, rem, zero, self.account.settings(), outlook)
+                        .show_menu(ui, pane, rem, zero, self.account.settings(), provider)
                 {
                     self.run(Action::Settings(action), now);
                 }
@@ -278,11 +278,11 @@ impl Mail {
                 None => {}
             }
         } else if self.search.is_some() && self.thread.is_none() {
-            search::show_tips(ui.painter(), pane, rem, self.account.is_outlook());
+            search::show_tips(ui.painter(), pane, rem, self.account.provider());
         }
         if self.search.is_some()
             && !zero
-            && search::tips_overflow(pane, rem, self.account.is_outlook())
+            && search::tips_overflow(pane, rem, self.account.provider())
         {
             settings::footer_shadow(ui, pane, rem, true);
         }

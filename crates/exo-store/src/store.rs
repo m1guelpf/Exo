@@ -24,6 +24,7 @@ use crate::ids::{Filter, ListId, ThreadId};
 use crate::model::{Cursor, Label, LabelKind, ListCount, RecentThread, ThreadDetail, ThreadPage};
 use crate::provider::Provider;
 use crate::provider::gmail::Gmail;
+use crate::provider::icloud::ICloud;
 use crate::provider::outlook::Outlook;
 use crate::queue::FlushGate;
 use crate::quota::{Lane, Quota};
@@ -52,6 +53,15 @@ pub enum Remote {
         /// Access tokens for it.
         tokens: Arc<dyn outlook::TokenProvider>,
     },
+    /// An iCloud Mail account, over IMAP and SMTP.
+    ICloud {
+        /// Where the mail servers are.
+        endpoints: icloud::Endpoints,
+        /// The account's address.
+        email: String,
+        /// Its app-specific password.
+        passwords: Arc<dyn icloud::PasswordProvider>,
+    },
 }
 
 impl Remote {
@@ -74,11 +84,25 @@ impl Remote {
         }
     }
 
+    /// The iCloud Mail account `email` at `endpoints`, signed in to with `passwords`.
+    pub fn icloud(
+        endpoints: icloud::Endpoints,
+        email: &str,
+        passwords: impl icloud::PasswordProvider + 'static,
+    ) -> Self {
+        Self::ICloud {
+            endpoints,
+            email: email.to_owned(),
+            passwords: Arc::new(passwords),
+        }
+    }
+
     /// The provider, as a store records the one it was made for.
     fn provider(&self) -> &'static str {
         match self {
             Self::Gmail { .. } => "gmail",
             Self::Outlook { .. } => "outlook",
+            Self::ICloud { .. } => "icloud",
         }
     }
 
@@ -92,6 +116,8 @@ impl Remote {
             Self::Outlook { endpoints, .. } => {
                 (*endpoints == outlook::Endpoints::microsoft()).then_some(Quota::GRAPH)
             }
+            // Apple names no limit on reading mail.
+            Self::ICloud { .. } => None,
         }
     }
 }
@@ -128,9 +154,6 @@ pub(crate) struct Inner {
     pub db: Db,
     /// The account's mail provider, which every mail call goes through.
     pub mail: Arc<dyn Provider>,
-    /// The same provider as Gmail, for Gmail-only operations (`create_label` and Gmail-only
-    /// internal helpers). `None` for non-Gmail accounts.
-    gmail: Option<Arc<Gmail>>,
     /// What the account's files are named by: its email for Gmail, `"microsoft {email}"` for
     /// Outlook.
     pub account: String,
@@ -302,14 +325,13 @@ impl Store {
         let splits = load_splits(&mut db).await?;
         let (_, primary_email) =
             crate::calendar::model::CalendarProviderKind::parse_account_key(account);
-        let (mail, gmail, primary_calendar): (
+        let (mail, calendar): (
             Arc<dyn Provider>,
-            _,
             Arc<dyn crate::calendar::provider::CalendarProvider>,
         ) = match remote {
             Remote::Gmail { endpoints, tokens } => {
                 let client = Client::new(endpoints, tokens);
-                let gmail = Arc::new(Gmail {
+                let mail: Arc<dyn Provider> = Arc::new(Gmail {
                     api: Api::new(
                         client.clone(),
                         options.backoff,
@@ -318,7 +340,6 @@ impl Store {
                         dir.as_ref(),
                     ),
                 });
-                let mail: Arc<dyn Provider> = gmail.clone();
                 let cal: Arc<dyn crate::calendar::provider::CalendarProvider> =
                     Arc::new(crate::calendar::google::GoogleCalendar::new(
                         primary_email.to_owned(),
@@ -328,7 +349,7 @@ impl Store {
                         dir.as_ref(),
                         Some(mail.clone()),
                     ));
-                (mail, Some(gmail), cal)
+                (mail, cal)
             }
             Remote::Outlook { endpoints, tokens } => {
                 let client = outlook::Client::new(endpoints, tokens);
@@ -349,16 +370,39 @@ impl Store {
                         dir.as_ref(),
                         Some(mail.clone()),
                     ));
-                (mail, None, cal)
+                (mail, cal)
+            }
+            Remote::ICloud {
+                endpoints,
+                email,
+                passwords,
+            } => {
+                let client = icloud::Client::new(endpoints, &email, passwords);
+                let calendar = Arc::new(client.dav(icloud::Kind::Calendar));
+                let mail: Arc<dyn Provider> = Arc::new(ICloud::new(
+                    client,
+                    calendar.clone(),
+                    options.backoff,
+                    options.debounce,
+                    dir.as_ref(),
+                    &index_path(dir.as_ref(), account),
+                )?);
+                let cal: Arc<dyn crate::calendar::provider::CalendarProvider> =
+                    Arc::new(crate::calendar::icloud::ICloudCalendar::new(
+                        email,
+                        calendar,
+                        options.backoff,
+                        options.debounce,
+                        dir.as_ref(),
+                    ));
+                (mail, cal)
             }
         };
-        let mut calendar_accounts = HashMap::new();
-        calendar_accounts.insert(account.to_owned(), primary_calendar);
+        let calendar_accounts = HashMap::from([(account.to_owned(), calendar)]);
         Ok(Self {
             inner: Arc::new(Inner {
                 db,
                 mail,
-                gmail,
                 account: account.to_owned(),
                 calendar_accounts: RwLock::new(calendar_accounts),
                 attendee_accounts: RwLock::default(),
@@ -425,6 +469,7 @@ impl Store {
             let file = dir.join(format!("{account}.sqlite3{suffix}"));
             gone(file.clone(), std::fs::remove_file(&file))?;
         }
+        delete_index(dir, account)?;
         // A store kept beside its files keeps its parts there too (mock-servers', the app's).
         for folder in ["files", "parts"] {
             let folder = dir.join(format!("{account}.{folder}"));
@@ -444,6 +489,7 @@ impl Store {
     /// made.
     pub async fn clear_cache(dir: impl AsRef<Path>, account: &str) -> Result<()> {
         check_account(account)?;
+        delete_index(dir.as_ref(), account)?;
         db::clear(&dir.as_ref().join(format!("{account}.sqlite3"))).await
     }
 
@@ -775,33 +821,14 @@ impl Store {
             .collect())
     }
 
-    /// Creates the user label `name` (shown in Gmail's label and message lists) and stores it, so
-    /// [`labels`](Self::labels) has it at once. Gmail decides what a valid name is.
+    /// Creates the user label `name` (a folder on iCloud) and stores it, so
+    /// [`labels`](Self::labels) has it at once. The provider decides what a valid name is.
     ///
     /// # Errors
-    /// [`Error::Offline`] without a network; [`Error::Gmail`] when Gmail refuses the name (taken,
-    /// reserved or invalid).
+    /// [`Error::Offline`] without a network, [`Error::Unsupported`] on Outlook, or the provider's
+    /// error when it refuses the name (taken, reserved or invalid).
     pub async fn create_label(&self, name: &str) -> Result<Label> {
-        let request = gmail::Label {
-            name: Some(name.to_owned()),
-            label_list_visibility: Some(gmail::LabelListVisibility::LabelShow),
-            message_list_visibility: Some(gmail::MessageListVisibility::Show),
-            ..gmail::Label::default()
-        };
-        let created = self
-            .inner
-            .gmail("Labels")?
-            .api
-            .call(Lane::Act, 3, |gmail| gmail.create_label(&request))
-            .await?;
-        let label = Label {
-            id: created.id.unwrap_or_default(),
-            name: created.name.unwrap_or_else(|| name.to_owned()),
-            kind: LabelKind::User,
-            text_color: None,
-            background_color: None,
-            hidden: false,
-        };
+        let label = self.inner.mail.create_label(name).await?;
         let mut db = self.inner.db.clone();
         let mut write = self.inner.begin(&mut db).await?;
         LabelRow::create()
@@ -868,14 +895,6 @@ impl Store {
 }
 
 impl Inner {
-    /// The account as Gmail, for `feature`, which only Gmail has.
-    ///
-    /// # Errors
-    /// [`Error::Unsupported`] for another provider's account.
-    pub fn gmail(&self, feature: &'static str) -> Result<&Gmail> {
-        self.gmail.as_deref().ok_or(Error::Unsupported(feature))
-    }
-
     pub fn me(&self) -> Identity {
         self.identity
             .read()
@@ -1328,6 +1347,29 @@ pub(crate) async fn reindex_many(
         }
         if has_participants {
             participants.exec(exec).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Where `account`'s mailbox index is, for a provider that keeps one ([`ICloud`]).
+fn index_path(dir: &Path, account: &str) -> PathBuf {
+    dir.join(format!("{account}.index.sqlite3"))
+}
+
+/// Deletes `account`'s mailbox index, if there's one. It's made again from the mailbox.
+fn delete_index(dir: &Path, account: &str) -> Result<()> {
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let mut path = index_path(dir, account).into_os_string();
+        path.push(suffix);
+        match std::fs::remove_file(&path) {
+            Err(source) if source.kind() != std::io::ErrorKind::NotFound => {
+                return Err(Error::Delete {
+                    path: path.into(),
+                    source,
+                });
+            }
+            _ => {}
         }
     }
     Ok(())

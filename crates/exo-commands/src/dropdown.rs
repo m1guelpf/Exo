@@ -6,7 +6,7 @@ use exo_ui::{Family, Font, TextStyle, paint_icon, paint_text};
 
 use crate::{
     Hint,
-    keys::{Binding, Chord},
+    keys::{self, Binding, Chord},
 };
 
 /// The dropdown's button and menu items: Exo Mono 14px, `-0.0225em`. The button sits in a 20px
@@ -106,7 +106,9 @@ impl Dropdown {
         let count = self.options.len().max(1);
         let now = ctx.input(|input| input.time);
         ctx.input_mut(|input| {
+            let mut typed = keys::typed(&input.events).into_iter();
             input.events.retain(|event| {
+                let typed = typed.next().flatten();
                 if state.menu.is_some() && matches!(event, Event::Text(_)) {
                     return false;
                 }
@@ -144,7 +146,7 @@ impl Dropdown {
                         state.picked = Some(highlight);
                     }
                     Key::Tab | Key::ArrowLeft => state.menu = None,
-                    _ if chord.is_escape(os) => state.menu = None,
+                    _ if chord.is_escape(os, typed.as_deref()) => state.menu = None,
                     _ => {}
                 }
                 false

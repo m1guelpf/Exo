@@ -84,6 +84,15 @@ pub enum Error {
     /// Talking to Microsoft failed.
     #[error(transparent)]
     Microsoft(#[from] outlook::Error),
+    /// iCloud Mail refused the address and app-specific password.
+    #[error("iCloud refused the address or the app-specific password")]
+    WrongPassword,
+    /// Talking to iCloud Mail failed.
+    #[error(transparent)]
+    ICloud(#[from] icloud::Error),
+    /// The provider's accounts can't be signed in for their calendars alone.
+    #[error("this kind of account only signs in with its mail")]
+    NoCalendars,
     /// The account list couldn't be read or written.
     #[error("account list at {}: {source}", path.display())]
     Accounts {

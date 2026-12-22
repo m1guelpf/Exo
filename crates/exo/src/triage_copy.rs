@@ -2,6 +2,7 @@
 //! across single-conversation actions, bulk actions, pickers, list rows and headers.
 
 use egui::{Color32, Rangef, Rect, Sense, Ui, Vec2, pos2, vec2};
+use exo_auth::Provider;
 use exo_store::{Label, ListId, Mutation, SplitInbox};
 use exo_ui::{IconButton, KeyTooltip, Placement};
 
@@ -16,18 +17,15 @@ const TRIAGE_TOOLTIP_PLACEMENT: Placement = Placement::Below {
 };
 
 /// The name of a label or folder id: a built-in one's own name, else the user's label's.
-pub(crate) fn label_name<'a>(id: &str, labels: &'a [Label], outlook: bool) -> &'a str {
+pub(crate) fn label_name<'a>(id: &str, labels: &'a [Label], provider: Provider) -> &'a str {
     match id {
         "INBOX" => "Inbox",
         "SH_IMPORTANT" => "Important",
         "SH_OTHER" => "Other",
         "SH_ARCHIVED" => "Done",
-        "STARRED" if outlook => "Flagged",
-        "STARRED" => "Starred",
-        "SPAM" if outlook => "Junk Email",
-        "SPAM" => "Spam",
-        "TRASH" if outlook => "Deleted Items",
-        "TRASH" => "Trash",
+        "STARRED" => crate::lists::starred_name(provider),
+        "SPAM" => crate::lists::spam_name(provider),
+        "TRASH" => crate::lists::trash_name(provider),
         id => labels
             .iter()
             .find(|label| label.id == id)
@@ -74,8 +72,13 @@ pub(crate) fn removable_label(list: &ListId) -> Option<String> {
 }
 
 /// The toast after a move.
-pub(crate) fn move_toast(from: Option<&str>, to: &str, labels: &[Label], outlook: bool) -> String {
-    move_text(from, to, labels, false, outlook)
+pub(crate) fn move_toast(
+    from: Option<&str>,
+    to: &str,
+    labels: &[Label],
+    provider: Provider,
+) -> String {
+    move_text(from, to, labels, false, provider)
 }
 
 /// [`move_toast`], or in the present tense for a bulk move (`present`).
@@ -84,7 +87,7 @@ pub(crate) fn move_text(
     to: &str,
     labels: &[Label],
     present: bool,
-    outlook: bool,
+    provider: Provider,
 ) -> String {
     // The inbox, its views and its splits.
     let inbox_like = |id: &str| {
@@ -103,7 +106,7 @@ pub(crate) fn move_text(
         to == "SPAM",
         marking_done && !moving_to_inbox,
         present,
-        outlook,
+        provider.has_folders(),
     ) {
         (true, _, false, true) => "Marked as Junk.".into(),
         (true, _, true, true) => "Marking as Junk.".into(),
@@ -113,36 +116,40 @@ pub(crate) fn move_text(
         (false, true, true, true) => "Moving.".into(),
         (false, true, false, false) => "Moved and Marked Done.".into(),
         (false, true, true, false) => "Moving and Marking Done.".into(),
-        (false, false, false, _) => format!("{moved} to {}.", label_name(to, labels, outlook)),
-        (false, false, true, _) => format!("{moving} to {}.", label_name(to, labels, outlook)),
+        (false, false, false, _) => format!("{moved} to {}.", label_name(to, labels, provider)),
+        (false, false, true, _) => format!("{moving} to {}.", label_name(to, labels, provider)),
     }
 }
 
 /// Past- and present-tense copy for simple triage mutations, paired with the bulk action's name.
 fn fixed_copy(
     mutation: &Mutation,
-    outlook: bool,
+    provider: Provider,
 ) -> Option<(&'static str, &'static str, &'static str)> {
     Some(match mutation {
         Mutation::MarkDone => ("Marked as Done.", "Marking as Done.", "Mark Done"),
         Mutation::MarkNotDone => ("Marked not Done.", "Marking not Done.", "Mark not Done"),
-        Mutation::Star if outlook => ("Flagged.", "Flagging.", "Flag"),
+        Mutation::Star if provider.has_folders() => ("Flagged.", "Flagging.", "Flag"),
         Mutation::Star => ("Starred.", "Starring.", "Star"),
-        Mutation::Unstar if outlook => ("Unflagged.", "Unflagging.", "Unflag"),
+        Mutation::Unstar if provider.has_folders() => ("Unflagged.", "Unflagging.", "Unflag"),
         Mutation::Unstar => ("Unstarred.", "Unstarring.", "Unstar"),
         Mutation::MarkRead => ("Marked as Read.", "Marking as Read.", "Mark Read"),
         Mutation::MarkUnread => ("Marked as Unread.", "Marking as Unread.", "Mark Unread"),
-        Mutation::Trash if outlook => ("Moved to Trash.", "Moving to Trash.", "Delete"),
+        Mutation::Trash if provider.has_folders() => {
+            ("Moved to Trash.", "Moving to Trash.", "Delete")
+        }
         Mutation::Trash => ("Moved to Trash.", "Moving to Trash.", "Trash"),
-        Mutation::Untrash if outlook => (
+        Mutation::Untrash if provider == Provider::Microsoft => (
             "Moved to Inbox.",
             "Moving to Inbox.",
             "Remove from Deleted Items",
         ),
         Mutation::Untrash => ("Moved to Inbox.", "Moving to Inbox.", "Remove from Trash"),
-        Mutation::Spam if outlook => ("Marked as Junk.", "Marking as Junk.", "Mark Junk"),
+        Mutation::Spam if provider.has_folders() => {
+            ("Marked as Junk.", "Marking as Junk.", "Mark Junk")
+        }
         Mutation::Spam => ("Marked as Spam.", "Marking as Spam.", "Mark Spam"),
-        Mutation::NotSpam if outlook => (
+        Mutation::NotSpam if provider.has_folders() => (
             "Marked as Not Junk.",
             "Marking as Not Junk.",
             "Mark not Junk",
@@ -160,12 +167,12 @@ fn fixed_copy(
 
 /// What a bulk action of `mutation` is called, or `None` for mutations that only run on loaded
 /// conversations.
-pub(crate) fn bulk_name(mutation: &Mutation, outlook: bool) -> Option<&'static str> {
-    if let Some((_, _, name)) = fixed_copy(mutation, outlook) {
+pub(crate) fn bulk_name(mutation: &Mutation, provider: Provider) -> Option<&'static str> {
+    if let Some((_, _, name)) = fixed_copy(mutation, provider) {
         return Some(name);
     }
     match mutation {
-        Mutation::Move { .. } if outlook => Some("Move to Folder"),
+        Mutation::Move { .. } if provider.has_folders() => Some("Move to Folder"),
         Mutation::Move { .. } => Some("Move to Label"),
         Mutation::AddLabel(_) => Some("Add Label"),
         Mutation::RemoveLabel(_) => Some("Remove Label"),
@@ -178,17 +185,17 @@ pub(crate) fn bulk_name(mutation: &Mutation, outlook: bool) -> Option<&'static s
 }
 
 /// What the toast says after `mutation` on loaded conversations.
-pub(crate) fn toast(mutation: &Mutation, labels: &[Label], outlook: bool) -> String {
-    if let Some((past, _, _)) = fixed_copy(mutation, outlook) {
+pub(crate) fn toast(mutation: &Mutation, labels: &[Label], provider: Provider) -> String {
+    if let Some((past, _, _)) = fixed_copy(mutation, provider) {
         return past.into();
     }
     match mutation {
-        Mutation::AddLabel(id) => format!("Added to label {}.", label_name(id, labels, outlook)),
+        Mutation::AddLabel(id) => format!("Added to label {}.", label_name(id, labels, provider)),
         Mutation::RemoveLabel(id) => {
-            format!("Removed from label {}.", label_name(id, labels, outlook))
+            format!("Removed from label {}.", label_name(id, labels, provider))
         }
         Mutation::RemoveLabels(_) => "Removed all labels.".into(),
-        Mutation::Move { from, to } => move_toast(from.as_deref(), to, labels, outlook),
+        Mutation::Move { from, to } => move_toast(from.as_deref(), to, labels, provider),
         // Remind me's toasts say when, which only the picker knows (`remind::toast`).
         Mutation::CancelReminder { .. } => "Reminder removed.".into(),
         Mutation::Remind { .. } | Mutation::ReturnFromReminder => String::new(),
@@ -202,19 +209,19 @@ pub(crate) fn bulk_toast<'a>(
     list: &ListId,
     labels: &'a [Label],
     splits: impl IntoIterator<Item = &'a SplitInbox>,
-    outlook: bool,
+    provider: Provider,
 ) -> String {
-    if let Some((_, present, _)) = fixed_copy(mutation, outlook) {
+    if let Some((_, present, _)) = fixed_copy(mutation, provider) {
         return present.into();
     }
     match mutation {
-        Mutation::AddLabel(id) => format!("Adding to label {}.", label_name(id, labels, outlook)),
+        Mutation::AddLabel(id) => format!("Adding to label {}.", label_name(id, labels, provider)),
         // `Y` names the list it takes threads out of.
         Mutation::RemoveLabel(id) => {
             let name = if removable_label(list).as_ref() == Some(id) {
-                crate::lists::name_for(list, labels, splits, outlook)
+                crate::lists::name_for(list, labels, splits, provider)
             } else {
-                label_name(id, labels, outlook)
+                label_name(id, labels, provider)
             };
             if name.is_empty() {
                 "Removing from label.".into()
@@ -222,7 +229,7 @@ pub(crate) fn bulk_toast<'a>(
                 format!("Removing from label {name}.")
             }
         }
-        Mutation::Move { from, to } => move_text(from.as_deref(), to, labels, true, outlook),
+        Mutation::Move { from, to } => move_text(from.as_deref(), to, labels, true, provider),
         // Never bulk, because these need loaded conversations.
         Mutation::RemoveLabels(_)
         | Mutation::Remind { .. }
@@ -234,26 +241,30 @@ pub(crate) fn bulk_toast<'a>(
 
 /// What the error toast says when `mutation` (or its undo) failed, for those with copy of their
 /// own.
-pub(crate) fn failure(mutation: &Mutation, undo: bool, outlook: bool) -> Option<&'static str> {
+pub(crate) fn failure(mutation: &Mutation, undo: bool, provider: Provider) -> Option<&'static str> {
     Some(match (mutation, undo) {
         (Mutation::MarkDone, false) => "Sorry! Failed to mark as Done.",
         (Mutation::MarkNotDone, false) => "Sorry! Failed to mark not Done.",
         (Mutation::Trash, false) => "Sorry! Failed to move to Trash.",
         (Mutation::Untrash, false) => "Sorry! Failed to move to Inbox.",
-        (Mutation::Star, false) if outlook => "Sorry! Failed to flag.",
+        (Mutation::Star, false) if provider.has_folders() => "Sorry! Failed to flag.",
         (Mutation::Star, false) => "Sorry! Failed to star.",
-        (Mutation::Unstar, false) if outlook => "Sorry! Failed to unflag.",
+        (Mutation::Unstar, false) if provider.has_folders() => "Sorry! Failed to unflag.",
         (Mutation::Unstar, false) => "Sorry! Failed to unstar.",
-        (Mutation::Star, true) if outlook => "Sorry! Failed to undo flag.",
+        (Mutation::Star, true) if provider.has_folders() => "Sorry! Failed to undo flag.",
         (Mutation::Star, true) => "Sorry! Failed to undo star.",
-        (Mutation::Unstar, true) if outlook => "Sorry! Failed to undo unflag.",
+        (Mutation::Unstar, true) if provider.has_folders() => "Sorry! Failed to undo unflag.",
         (Mutation::Unstar, true) => "Sorry! Failed to undo unstar.",
         (Mutation::Mute, false) => "Sorry! Failed to mute the conversation.",
         (Mutation::Unmute, false) => "Sorry! Failed to Unmute the conversation.",
-        (Mutation::Spam | Mutation::NotSpam, false) if outlook => "Sorry! Failed to mark as Junk.",
+        (Mutation::Spam | Mutation::NotSpam, false) if provider.has_folders() => {
+            "Sorry! Failed to mark as Junk."
+        }
         (Mutation::Spam | Mutation::NotSpam, false) => "Sorry! Failed to mark as Spam.",
         (Mutation::AddLabel(_), false) => "Sorry! Failed to add label.",
-        (Mutation::RemoveLabel(_), false) if outlook => "Sorry! Failed to move to Archive.",
+        (Mutation::RemoveLabel(_), false) if provider.has_folders() => {
+            "Sorry! Failed to move to Archive."
+        }
         (Mutation::RemoveLabel(_), false) => "Sorry! Failed to remove from label.",
         (Mutation::AddLabel(_), true) => "Sorry! Failed to undo add label.",
         (Mutation::RemoveLabel(_), true) => "Sorry! Failed to undo remove from label.",
@@ -452,15 +463,25 @@ mod tests {
     fn single_and_bulk_triage_copy_stay_aligned() {
         let labels = [user_label("Label_1", "Projects")];
         assert_eq!(
-            toast(&Mutation::MarkDone, &labels, false),
+            toast(&Mutation::MarkDone, &labels, Provider::Google),
             "Marked as Done."
         );
         assert_eq!(
-            bulk_toast(&Mutation::MarkDone, &ListId::Inbox, &labels, [], false),
+            bulk_toast(
+                &Mutation::MarkDone,
+                &ListId::Inbox,
+                &labels,
+                [],
+                Provider::Google
+            ),
             "Marking as Done."
         );
         assert_eq!(
-            toast(&Mutation::AddLabel("Label_1".into()), &labels, false),
+            toast(
+                &Mutation::AddLabel("Label_1".into()),
+                &labels,
+                Provider::Google
+            ),
             "Added to label Projects."
         );
         assert_eq!(
@@ -469,7 +490,7 @@ mod tests {
                 &ListId::Inbox,
                 &labels,
                 [],
-                false
+                Provider::Google
             ),
             "Adding to label Projects."
         );
@@ -479,17 +500,20 @@ mod tests {
                 &ListId::Done,
                 &labels,
                 [],
-                false
+                Provider::Google
             ),
             "Removing from label Done."
         );
         assert_eq!(
-            bulk_name(&Mutation::Untrash, false),
+            bulk_name(&Mutation::Untrash, Provider::Google),
             Some("Remove from Trash")
         );
-        assert_eq!(bulk_name(&Mutation::ReturnFromReminder, false), None);
         assert_eq!(
-            failure(&Mutation::Unmute, false, false),
+            bulk_name(&Mutation::ReturnFromReminder, Provider::Google),
+            None
+        );
+        assert_eq!(
+            failure(&Mutation::Unmute, false, Provider::Google),
             Some("Sorry! Failed to Unmute the conversation.")
         );
     }
@@ -497,29 +521,44 @@ mod tests {
     #[test]
     fn outlook_triage_copy_uses_flag_junk_delete_and_folder_terms() {
         let labels = [user_label("Label_1", "Projects")];
-        assert_eq!(toast(&Mutation::Star, &labels, true), "Flagged.");
-        assert_eq!(toast(&Mutation::Unstar, &labels, true), "Unflagged.");
-        assert_eq!(toast(&Mutation::Spam, &labels, true), "Marked as Junk.");
         assert_eq!(
-            toast(&Mutation::NotSpam, &labels, true),
-            "Marked as Not Junk."
+            toast(&Mutation::Star, &labels, Provider::Microsoft),
+            "Flagged."
         );
         assert_eq!(
-            move_toast(Some("INBOX"), "Label_1", &labels, true),
-            "Moved."
+            toast(&Mutation::Unstar, &labels, Provider::Microsoft),
+            "Unflagged."
         );
         assert_eq!(
-            move_toast(Some("Label_1"), "SPAM", &labels, true),
+            toast(&Mutation::Spam, &labels, Provider::Microsoft),
             "Marked as Junk."
         );
         assert_eq!(
-            move_toast(Some("SH_ARCHIVED"), "TRASH", &labels, true),
+            toast(&Mutation::NotSpam, &labels, Provider::Microsoft),
+            "Marked as Not Junk."
+        );
+        assert_eq!(
+            move_toast(Some("INBOX"), "Label_1", &labels, Provider::Microsoft),
+            "Moved."
+        );
+        assert_eq!(
+            move_toast(Some("Label_1"), "SPAM", &labels, Provider::Microsoft),
+            "Marked as Junk."
+        );
+        assert_eq!(
+            move_toast(Some("SH_ARCHIVED"), "TRASH", &labels, Provider::Microsoft),
             "Moved to Deleted Items."
         );
-        assert_eq!(bulk_name(&Mutation::Star, true), Some("Flag"));
-        assert_eq!(bulk_name(&Mutation::Trash, true), Some("Delete"));
         assert_eq!(
-            bulk_name(&Mutation::Untrash, true),
+            bulk_name(&Mutation::Star, Provider::Microsoft),
+            Some("Flag")
+        );
+        assert_eq!(
+            bulk_name(&Mutation::Trash, Provider::Microsoft),
+            Some("Delete")
+        );
+        assert_eq!(
+            bulk_name(&Mutation::Untrash, Provider::Microsoft),
             Some("Remove from Deleted Items")
         );
         assert_eq!(
@@ -528,20 +567,24 @@ mod tests {
                     from: None,
                     to: "Label_1".into()
                 },
-                true
+                Provider::Microsoft
             ),
             Some("Move to Folder")
         );
         assert_eq!(
-            failure(&Mutation::Star, false, true),
+            failure(&Mutation::Star, false, Provider::Microsoft),
             Some("Sorry! Failed to flag.")
         );
         assert_eq!(
-            failure(&Mutation::Spam, false, true),
+            failure(&Mutation::Spam, false, Provider::Microsoft),
             Some("Sorry! Failed to mark as Junk.")
         );
         assert_eq!(
-            failure(&Mutation::RemoveLabel("Label_1".into()), false, true),
+            failure(
+                &Mutation::RemoveLabel("Label_1".into()),
+                false,
+                Provider::Microsoft
+            ),
             Some("Sorry! Failed to move to Archive.")
         );
     }

@@ -3,6 +3,7 @@
 //! has closed, it welcomes the user to their inbox first.
 
 use egui::{Context, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
+use exo_auth::Provider;
 use exo_ui::{
     ActionKind, Dialog, DialogAction, DialogResponse, DialogSelect, DialogSelectEvent, Family,
     Font, TextStyle, palette,
@@ -258,11 +259,11 @@ impl State {
 
     /// The query the bulk action runs, as the Bulk Actions dialog shows it, with `before:` as a
     /// local date and `in:inbox` left out.
-    pub(crate) fn display_query(&self, before: &Zoned, outlook: bool) -> String {
+    pub(crate) fn display_query(&self, before: &Zoned, provider: Provider) -> String {
         let mut parts = Vec::new();
         if self.keep_starred {
             parts.push(
-                if outlook {
+                if provider.has_folders() {
                     "-is:flagged"
                 } else {
                     "-is:starred"
@@ -284,7 +285,7 @@ pub(crate) fn show(
     area: Rect,
     open: bool,
     state: &State,
-    outlook: bool,
+    provider: Provider,
 ) -> DialogResponse<Option<Event>> {
     let extra = if state.more { OPTIONS_EXTRA } else { 0.0 };
     let dialog = if state.first_time {
@@ -298,10 +299,10 @@ pub(crate) fn show(
     } else {
         Dialog::new("get-me-to-zero", "Get Me To Zero", BODY_HEIGHT + extra)
     };
-    dialog.show(ctx, area, open, |ui, body| draw(ui, body, state, outlook))
+    dialog.show(ctx, area, open, |ui, body| draw(ui, body, state, provider))
 }
 
-fn draw(ui: &mut Ui, body: Rect, state: &State, outlook: bool) -> Option<Event> {
+fn draw(ui: &mut Ui, body: Rect, state: &State, provider: Provider) -> Option<Event> {
     let tokens = palette(ui.ctx());
     let painter = ui.painter().clone();
     let (left, top) = (body.left(), body.top());
@@ -392,7 +393,7 @@ fn draw(ui: &mut Ui, body: Rect, state: &State, outlook: bool) -> Option<Event> 
         let rows = [
             ("Keep unread emails", state.keep_unread, Event::KeepUnread),
             (
-                if outlook {
+                if provider.has_folders() {
                     "Keep flagged emails"
                 } else {
                     "Keep starred emails"
@@ -519,15 +520,18 @@ mod tests {
         let before = RANGES[state.range]
             .before(&now)
             .to_zoned(now.time_zone().clone());
-        assert_eq!(state.display_query(&before, false), "before:2026/11/10");
+        assert_eq!(
+            state.display_query(&before, Provider::Google),
+            "before:2026/11/10"
+        );
         state.keep_unread = true;
         state.keep_starred = true;
         assert_eq!(
-            state.display_query(&before, false),
+            state.display_query(&before, Provider::Google),
             "-is:starred is:read before:2026/11/10"
         );
         assert_eq!(
-            state.display_query(&before, true),
+            state.display_query(&before, Provider::Microsoft),
             "-is:flagged is:read before:2026/11/10"
         );
     }

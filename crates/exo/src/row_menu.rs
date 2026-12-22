@@ -1,6 +1,7 @@
 //! The thread list's right-click menu (`Thread actions`). It's a native menu
 //! ([`crate::desktop::context_menu`]), and its items run the commands their keys run.
 
+use exo_auth::Provider;
 use exo_store::{DraftAction, ListId, Mutation};
 
 use crate::{
@@ -26,7 +27,7 @@ pub(crate) fn entries(
     threads: &[&ThreadSummary],
     exact: bool,
     list: &ListId,
-    outlook: bool,
+    provider: Provider,
 ) -> Vec<Entry> {
     let every = |of: &[&&ThreadSummary], test: fn(&ThreadSummary) -> bool| {
         !of.is_empty() && of.iter().all(|thread| test(thread))
@@ -95,7 +96,7 @@ pub(crate) fn entries(
             exact && snoozable,
             Some(Action::Remind(remind::Action::Open { button: false })),
         ),
-        match (starred, outlook) {
+        match (starred, provider.has_folders()) {
             (true, true) => item(
                 "Unflag",
                 's',
@@ -130,7 +131,7 @@ pub(crate) fn entries(
             ),
         },
     ];
-    if !outlook {
+    if !provider.has_folders() {
         entries.push(item(
             "Label",
             'l',
@@ -197,7 +198,11 @@ pub(crate) fn entries(
             )
         } else {
             item(
-                if outlook { "Delete" } else { "Trash" },
+                if provider.has_folders() {
+                    "Delete"
+                } else {
+                    "Trash"
+                },
                 '#',
                 false,
                 "trash",
@@ -258,7 +263,12 @@ mod tests {
         let mut starred = thread("t1");
         starred.starred = true;
         starred.unread = true;
-        let menu = shown(&entries(&[&starred], true, &ListId::Important, false));
+        let menu = shown(&entries(
+            &[&starred],
+            true,
+            &ListId::Important,
+            Provider::Google,
+        ));
         let titles: Vec<&str> = menu.iter().map(|(title, _)| title.as_str()).collect();
         assert_eq!(
             titles,
@@ -278,7 +288,12 @@ mod tests {
         );
         assert!(menu.iter().all(|(_, enabled)| *enabled));
 
-        let outlook_menu = shown(&entries(&[&starred], true, &ListId::Important, true));
+        let outlook_menu = shown(&entries(
+            &[&starred],
+            true,
+            &ListId::Important,
+            Provider::Microsoft,
+        ));
         let outlook_titles: Vec<&str> = outlook_menu
             .iter()
             .map(|(title, _)| title.as_str())
@@ -303,14 +318,24 @@ mod tests {
     #[test]
     fn several_conversations_cant_be_replied_to_and_spam_cant_be_marked_done() {
         let (one, two) = (thread("t1"), thread("t2"));
-        let menu = shown(&entries(&[&one, &two], true, &ListId::Spam, false));
+        let menu = shown(&entries(
+            &[&one, &two],
+            true,
+            &ListId::Spam,
+            Provider::Google,
+        ));
         let off: Vec<&str> = menu
             .iter()
             .filter(|(_, enabled)| !enabled)
             .map(|(title, _)| title.as_str())
             .collect();
         assert_eq!(off, ["Mark done", "Reply", "Reply all", "Forward"]);
-        let not_exact = shown(&entries(&[&one, &two], false, &ListId::Important, false));
+        let not_exact = shown(&entries(
+            &[&one, &two],
+            false,
+            &ListId::Important,
+            Provider::Google,
+        ));
         let off: Vec<&str> = not_exact
             .iter()
             .filter(|(_, enabled)| !enabled)
@@ -327,7 +352,7 @@ mod tests {
     fn a_draft_of_its_own_has_nothing_to_do() {
         let mut draft = thread("d1");
         draft.draft_only = true;
-        let menu = shown(&entries(&[&draft], true, &ListId::Drafts, false));
+        let menu = shown(&entries(&[&draft], true, &ListId::Drafts, Provider::Google));
         assert!(
             menu.iter()
                 .filter(|(title, _)| title != "—")

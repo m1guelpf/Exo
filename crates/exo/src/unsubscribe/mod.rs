@@ -246,9 +246,14 @@ impl Mail {
     }
 
     /// With no unsubscribe link, offers to block the sender instead, unless there's no sender to
-    /// block or the sender is you.
+    /// block or the sender is you. Where the provider can't block, it says there's no link.
     fn block_instead(&mut self, thread: String) {
-        if let Some(sender) = self.actionable_sender() {
+        if !self.account.provider().has_rules() {
+            self.pickers.inform(
+                "Unsubscribe",
+                "There isn't an unsubscribe link here.".to_owned(),
+            );
+        } else if let Some(sender) = self.actionable_sender() {
             self.pickers.confirm_block_instead(sender.email, thread);
         }
     }

@@ -119,6 +119,7 @@ pub(crate) fn dispose_error(
         }
         Error::Gmail(error) => ProviderError::Gmail(error),
         Error::Outlook(error) => ProviderError::Outlook(error),
+        Error::ICloud(error) => ProviderError::ICloud(error),
         other => return Err(other),
     };
     Ok(if matches!(error.status(), Some(500..=599)) {

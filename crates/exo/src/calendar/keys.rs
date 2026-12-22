@@ -35,7 +35,7 @@ pub(crate) const PICKER: &[Region] = &[Region::CalendarColorPicker];
 pub(crate) struct FormState {
     create: bool,
     all_day: bool,
-    outlook: bool,
+    google: bool,
     supports_meet: bool,
     supports_teams: bool,
     meeting_present: bool,
@@ -95,15 +95,16 @@ impl crate::Mail {
                     || self.calendar_provider(&form.values.calendar),
                     |cal| cal.provider,
                 );
+                let google = provider == exo_store::CalendarProviderKind::Google;
                 let outlook = provider == exo_store::CalendarProviderKind::Microsoft;
                 let (supports_meet, supports_teams) = match cal {
                     Some(cal) => (cal.supports_meet, cal.supports_teams),
-                    None => (!outlook, outlook),
+                    None => (google, outlook),
                 };
                 FormState {
                     create: form.mode == Mode::Create,
                     all_day: form.values.all_day,
-                    outlook,
+                    google,
                     supports_meet,
                     supports_teams,
                     meeting_present: form.values.meeting != Meeting::None,
@@ -804,7 +805,7 @@ fn register_form(commands: &mut Commands<AppAction>, form: FormState) {
         );
     }
     // What only Google Calendar's own editor does: it opens with the form's event.
-    if form.create && !form.outlook {
+    if form.create && form.google {
         let external: [(&str, &str, &[&str]); 11] = [
             ("EDIT_CALENDAR_EVENT", "Edit event in Google Calendar", &[]),
             ("EDIT_CALENDAR_PERMISSIONS", "Change Guest Permissions", &[]),

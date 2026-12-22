@@ -164,6 +164,13 @@ impl ListId {
         }
     }
 
+    /// Whether everything in the list is Exo's own, so that it's all stored and there's nothing to
+    /// wait for from the provider: scheduled sends and reminders.
+    #[must_use]
+    pub const fn is_local(&self) -> bool {
+        matches!(self, Self::Scheduled | Self::Reminders)
+    }
+
     /// The membership rows a listing reads. The Inbox is Important plus Other. Reading the
     /// `INBOX` rows instead would include threads that a split takes out of Important and Other.
     pub(crate) fn members(&self) -> Vec<&str> {

@@ -109,7 +109,7 @@ impl Mail {
             covered: self.popout_card(),
             trash_shown: self.list == ListId::Trash || self.search.is_some(),
             spam_view,
-            outlook: self.account.is_outlook(),
+            provider: self.account.provider(),
         }
     }
 
@@ -168,7 +168,7 @@ impl Mail {
         status_bar::StatusBar::offline(
             &self.snapshot.connection,
             self.calendar_week().is_some(),
-            self.account.is_outlook(),
+            self.account.provider(),
         )
         .or_else(|| {
             self.out_of_office()

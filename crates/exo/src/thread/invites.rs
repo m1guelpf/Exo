@@ -160,7 +160,7 @@ impl ThreadView {
     /// Whether `parsed`'s invited calendar account is Microsoft/Outlook.
     pub(super) fn invite_is_outlook(&self, parsed: &invite::Invite) -> bool {
         let me = self.invite_me(parsed);
-        (self.action.outlook && me.eq_ignore_ascii_case(&self.me))
+        (self.action.provider == exo_auth::Provider::Microsoft && me.eq_ignore_ascii_case(&self.me))
             || self
                 .invite_state
                 .outlook_calendars

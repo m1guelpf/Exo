@@ -5,6 +5,7 @@
 //! register their own (`compose::register_shortcuts`, `search::register`,
 //! `filter::register`).
 
+use exo_auth::Provider;
 use exo_commands::{CONVERSATION, Command, Commands, Region};
 use exo_store::{Label, ListId, Mutation};
 
@@ -753,7 +754,7 @@ pub struct Context<'a> {
     /// Whether the selection is exactly the loaded rows. Remove all Labels is only offered then.
     pub exact: bool,
     /// Whether the account is Outlook / Microsoft, swapping wording and hiding Gmail-only commands.
-    pub outlook: bool,
+    pub provider: Provider,
 }
 
 /// The palette's copy rows that apply.
@@ -1208,17 +1209,17 @@ fn conversation(commands: &mut Commands<Action>, cx: &Context<'_>) {
     let trashed = usize::from(all(|thread| thread.has_label("TRASH")));
     let spam = usize::from(all(|thread| thread.has_label("SPAM")) || *cx.list == ListId::Spam);
 
-    let star_pair = if cx.outlook {
+    let star_pair = if cx.provider.has_folders() {
         &OUTLOOK_STAR_PAIR
     } else {
         &STAR_PAIR
     };
-    let trash_pair = if cx.outlook {
+    let trash_pair = if cx.provider.has_folders() {
         &OUTLOOK_TRASH_PAIR
     } else {
         &TRASH_PAIR
     };
-    let spam_pair = if cx.outlook {
+    let spam_pair = if cx.provider.has_folders() {
         &OUTLOOK_SPAM_PAIR
     } else {
         &SPAM_PAIR
@@ -1228,7 +1229,7 @@ fn conversation(commands: &mut Commands<Action>, cx: &Context<'_>) {
     commands.add(TRASH_UK_PAIR[trashed].build());
     commands.add(spam_pair[spam].build());
     commands.add(UNREAD_PAIR[usize::from(all(|thread| thread.unread))].build());
-    if !cx.outlook {
+    if !cx.provider.has_folders() {
         commands.add(MUTE_PAIR[usize::from(all(|thread| thread.muted))].build());
         commands.add(MUTE_INTENT_SPEC.build());
     }
@@ -1237,7 +1238,7 @@ fn conversation(commands: &mut Commands<Action>, cx: &Context<'_>) {
     block(commands, cx);
     important_or_other(commands, cx);
     copy(commands, cx.copy);
-    labels(commands, cx.exact, cx.outlook);
+    labels(commands, cx.exact, cx.provider);
     reminders(commands, cx);
 
     // `e` marks done and `⇧E` not done anywhere but Spam. The palette row, which toggles, isn't
@@ -1273,9 +1274,11 @@ fn unsubscribe(commands: &mut Commands<Action>, cx: &Context<'_>) {
 }
 
 /// `Block Sender: {email}` and, unless it's a webmail domain or yours, `Block Domain: {domain}`
-/// for one conversation with a sender.
+/// for one conversation with a sender, where the provider can file mail by sender.
 fn block(commands: &mut Commands<Action>, cx: &Context<'_>) {
-    let Some(sender) = cx.sender else { return };
+    let Some(sender) = cx.sender.filter(|_| cx.provider.has_rules()) else {
+        return;
+    };
     let block_row = |id: &'static str, title: String, from: &str, domain: bool| {
         let action = Action::Pick(Pick::Block {
             from: from.to_owned(),
@@ -1422,9 +1425,9 @@ const LABEL_TAIL_SPECS: &[CommandSpec] = &[
 /// Move, then the label commands, and the keys that take threads out of the list on screen.
 /// Without an exact selection, `⇧Y` only says why it can't. Outlook omits Gmail-only label
 /// commands (`L` and `⇧Y`) while keeping `Move` (`V`) and list-removal shortcuts (`Y`, `[`, `]`).
-fn labels(commands: &mut Commands<Action>, exact: bool, outlook: bool) {
+fn labels(commands: &mut Commands<Action>, exact: bool, provider: Provider) {
     commands.add(MOVE_SPEC.build());
-    if outlook {
+    if provider.has_folders() {
         register_specs(commands, &LABEL_TAIL_SPECS[1..]);
     } else {
         commands.add(REMOVE_ALL_PAIR[usize::from(exact)].build());
@@ -1609,13 +1612,13 @@ fn go_to(commands: &mut Commands<Action>, cx: &Context<'_>) {
             command
         }
     };
-    for system in lists::system_go_tos_for(cx.unified, cx.outlook) {
+    for system in lists::system_go_tos_for(cx.unified, cx.provider) {
         commands.add(go(&system));
         if !system.keys.is_empty() {
             commands.add(from_week(system.id, system.keys, Action::Go(system.list)));
         }
     }
-    for label in lists::listed_labels_for(cx.labels, cx.outlook) {
+    for label in lists::listed_labels_for(cx.labels, cx.provider) {
         let command = Command::new(
             lists::slug(&label.name),
             format!("go to {}", label.name),
@@ -1633,7 +1636,7 @@ fn go_to(commands: &mut Commands<Action>, cx: &Context<'_>) {
             command
         });
     }
-    for late in lists::late_go_tos_for(cx.outlook) {
+    for late in lists::late_go_tos_for(cx.provider) {
         commands.add(go(&late));
         if !late.keys.is_empty() {
             commands.add(from_week(late.id, late.keys, Action::Go(late.list)));
@@ -1773,7 +1776,7 @@ mod tests {
                     sender: None,
                     own_domains: &[],
                     exact: true,
-                    outlook: false,
+                    provider: Provider::Google,
                 },
             );
             dispatch_key(&ctx, &mut commands, key, modifiers)
@@ -1919,7 +1922,7 @@ mod tests {
                 sender: None,
                 own_domains: &[],
                 exact: true,
-                outlook: false,
+                provider: Provider::Google,
             },
         );
         let mut raw = egui::RawInput::default();

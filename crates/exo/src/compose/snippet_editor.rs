@@ -108,7 +108,7 @@ impl crate::Mail {
             true,
             super::checks::Bypass::default(),
             jiff::Timestamp::now(),
-            self.account.is_outlook(),
+            self.account.provider(),
         ) {
             self.compose.alert = Some(Alert::new(
                 problem.title,

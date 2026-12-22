@@ -174,6 +174,12 @@ impl<'a> Matcher<'a> {
         }
     }
 
+    /// Whether any message matches `token`, its negation left to the caller. `None` for a token
+    /// that can't be matched locally.
+    pub(super) fn holds(&self, token: &Token) -> Option<bool> {
+        self.find_token(token).map(|found| !found.is_empty())
+    }
+
     fn find_token(&self, token: &Token) -> Option<Found> {
         let indexes = |keep: &dyn Fn(&ViewMessage) -> bool| -> Found {
             self.messages

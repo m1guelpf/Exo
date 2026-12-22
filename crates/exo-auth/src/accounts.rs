@@ -21,6 +21,9 @@ const FILE_NAME: &str = "accounts.json";
 /// key does.
 const MICROSOFT_KEY: &str = "microsoft ";
 
+/// What an iCloud account's key starts with.
+const ICLOUD_KEY: &str = "icloud ";
+
 /// What a calendar grant's secret-store key starts with (`calendar {calendar_key} for {owner}`).
 pub(crate) const CALENDAR_KEY: &str = "calendar ";
 
@@ -33,9 +36,34 @@ pub enum Provider {
     Google,
     /// Outlook.com and Microsoft 365, through Microsoft Graph.
     Microsoft,
+    /// iCloud Mail, with an app-specific password.
+    ICloud,
 }
 
 impl Provider {
+    /// Whether its mail sits in folders, each message in one, rather than under Gmail's labels.
+    #[must_use]
+    pub fn has_folders(self) -> bool {
+        self != Self::Google
+    }
+
+    /// What its mail is called.
+    #[must_use]
+    pub fn mail_name(self) -> &'static str {
+        match self {
+            Self::Google => "Gmail",
+            Self::Microsoft => "Outlook",
+            Self::ICloud => "iCloud",
+        }
+    }
+
+    /// Whether Exo can have it file or delete a sender's mail as it comes, and answer for the
+    /// user while they're away. Apple lets no other app do either.
+    #[must_use]
+    pub fn has_rules(self) -> bool {
+        self != Self::ICloud
+    }
+
     fn is_google(&self) -> bool {
         *self == Self::Google
     }
@@ -75,14 +103,14 @@ pub struct Account {
 
 impl Account {
     /// What names the account in the list, the secret store and every [`crate::Auth`] call: a
-    /// Google account's address, or `microsoft {address}`.
+    /// Google account's address, `microsoft {address}` or `icloud {address}`.
     #[must_use]
     pub fn key(&self) -> String {
         key(self.provider, &self.email)
     }
 
     /// The canonical key for `provider`'s account at `email` (trimmed and lowercased): `{email}`
-    /// for Google, or `microsoft {email}` for Microsoft.
+    /// for Google, `microsoft {email}` for Microsoft or `icloud {email}` for iCloud.
     #[must_use]
     pub fn key_for(provider: Provider, email: &str) -> String {
         key(provider, &normalize_email(email))
@@ -100,19 +128,24 @@ pub(crate) fn key(provider: Provider, email: &str) -> String {
     match provider {
         Provider::Google => email.to_owned(),
         Provider::Microsoft => format!("{MICROSOFT_KEY}{email}"),
+        Provider::ICloud => format!("{ICLOUD_KEY}{email}"),
     }
 }
 
 /// The provider and address a key names.
 pub(crate) fn parse_key(key: &str) -> (Provider, &str) {
     let trimmed = key.trim();
-    if let Some((prefix, rest)) = trimmed.split_at_checked(MICROSOFT_KEY.len())
-        && prefix.eq_ignore_ascii_case(MICROSOFT_KEY)
-    {
-        (Provider::Microsoft, rest.trim_start())
-    } else {
-        (Provider::Google, trimmed)
+    for (prefix, provider) in [
+        (MICROSOFT_KEY, Provider::Microsoft),
+        (ICLOUD_KEY, Provider::ICloud),
+    ] {
+        if let Some((start, rest)) = trimmed.split_at_checked(prefix.len())
+            && start.eq_ignore_ascii_case(prefix)
+        {
+            return (provider, rest.trim_start());
+        }
     }
+    (Provider::Google, trimmed)
 }
 
 /// The account list and the file it's saved in.
@@ -127,7 +160,7 @@ pub(crate) fn normalize_email(email: &str) -> String {
     email.trim().to_ascii_lowercase()
 }
 
-/// Canonical account key: trimmed ASCII lowercase, with canonical `microsoft ` prefix spacing.
+/// Canonical account key: trimmed ASCII lowercase, with canonical provider prefix spacing.
 pub(crate) fn normalize_key(input: &str) -> String {
     let (provider, email) = parse_key(input);
     key(provider, &normalize_email(email))

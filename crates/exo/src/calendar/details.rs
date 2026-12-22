@@ -507,6 +507,7 @@ impl Details {
                 MenuItem::OpenInCalendar => match shown.source.provider {
                     CalendarProviderKind::Microsoft => "Open in Outlook Calendar",
                     CalendarProviderKind::Google => "Open in Google Calendar",
+                    CalendarProviderKind::ICloud => "Open in iCloud Calendar",
                 },
             })
             .collect();

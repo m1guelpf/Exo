@@ -175,16 +175,22 @@ pub(crate) fn participants(email: &str) -> Option<String> {
 /// Whether a message carrying `carried` (its label keys and lists) may match `node`. Labels and
 /// categories are checked; every other token is what KQL asked, so it may.
 pub(super) fn may_match(node: &Node, carried: &[&str], labels: &LabelIndex) -> bool {
-    check(node, carried, labels) != Some(false)
+    check(node, carried, labels, &|_| None) != Some(false)
 }
 
-/// Three-valued: `None` when only Graph's search knows.
-fn check(node: &Node, carried: &[&str], labels: &LabelIndex) -> Option<bool> {
+/// Three-valued: `None` when only the provider's search knows. `known` says what's known of the
+/// tokens that aren't labels or categories.
+pub(super) fn check(
+    node: &Node,
+    carried: &[&str],
+    labels: &LabelIndex,
+    known: &dyn Fn(&Token) -> Option<bool>,
+) -> Option<bool> {
     let value = match node {
         Node::And(children, _) => {
             let values: Vec<Option<bool>> = children
                 .iter()
-                .map(|child| check(child, carried, labels))
+                .map(|child| check(child, carried, labels, known))
                 .collect();
             if values.contains(&Some(false)) {
                 Some(false)
@@ -197,7 +203,7 @@ fn check(node: &Node, carried: &[&str], labels: &LabelIndex) -> Option<bool> {
         Node::Or(children, _) => {
             let values: Vec<Option<bool>> = children
                 .iter()
-                .map(|child| check(child, carried, labels))
+                .map(|child| check(child, carried, labels, known))
                 .collect();
             if values.contains(&Some(true)) {
                 Some(true)
@@ -211,7 +217,7 @@ fn check(node: &Node, carried: &[&str], labels: &LabelIndex) -> Option<bool> {
         Node::Leaf(token) => match token.kind {
             Kind::Label => Some(carries(token.value(), carried, labels)),
             Kind::Category => Some(carries(category_label(token).value(), carried, labels)),
-            _ => None,
+            _ => known(token),
         },
     };
     if node.negated() {

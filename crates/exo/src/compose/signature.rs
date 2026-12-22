@@ -27,7 +27,7 @@ pub(crate) fn of(from: Option<&Address>, aliases: &[Alias]) -> Option<String> {
 /// The signature for `open`: on Outlook accounts, the account's locally edited signature; on
 /// Google accounts, the From alias's Gmail `sendAs` signature.
 pub(crate) fn of_open(open: &Open, aliases: &[Alias]) -> Option<String> {
-    if open.body.outlook {
+    if open.body.provider.has_folders() {
         let raw = open.body.local_signature.as_deref()?;
         let signature = exo_mail::sanitize_fragment(raw).trim().to_owned();
         (!signature.is_empty()).then_some(signature)
@@ -59,7 +59,7 @@ pub(crate) fn revealed(open: &Open, aliases: &[Alias]) -> String {
 /// their content whatever the setting, so a block revealed empty takes the new alias's whole
 /// signature.
 pub(crate) fn switch(open: &mut Open, aliases: &[Alias], old: Option<&Address>) {
-    if open.body.outlook {
+    if open.body.provider.has_folders() {
         return;
     }
     let block = |from: Option<&Address>| {
@@ -72,6 +72,7 @@ pub(crate) fn switch(open: &mut Open, aliases: &[Alias], old: Option<&Address>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use exo_auth::Provider;
     use exo_store::{DraftAction, DraftRecord};
 
     fn aliases() -> Vec<Alias> {
@@ -219,7 +220,7 @@ mod tests {
     #[test]
     fn outlook_uses_local_signature_and_respects_on_replies_setting() {
         let mut new = open(DraftAction::Compose, "maya@brightmoor.co");
-        new.body.outlook = true;
+        new.body.provider = Provider::Microsoft;
         new.body.local_signature = Some("<div><b>Maya</b> — Outlook</div>".into());
         new.body.signature_on_replies = false;
         assert_eq!(
@@ -229,7 +230,7 @@ mod tests {
         assert!(revealed(&new, &aliases()).contains("Maya"));
 
         let mut reply = open(DraftAction::Reply, "maya@brightmoor.co");
-        reply.body.outlook = true;
+        reply.body.provider = Provider::Microsoft;
         reply.body.local_signature = Some("<div><b>Maya</b> — Outlook</div>".into());
         reply.body.signature_on_replies = false;
         assert!(

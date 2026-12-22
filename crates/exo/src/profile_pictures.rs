@@ -268,6 +268,8 @@ async fn fetch_and_save(
             fetch(&google, http, busy).await
         }
         exo_auth::Provider::Microsoft => account_loader.my_photo().await.map_err(Error::Store),
+        // Mail apps can't ask Apple for it.
+        exo_auth::Provider::ICloud => return false,
     };
     let photo = match photo {
         Ok(photo) => photo,

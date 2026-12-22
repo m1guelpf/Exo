@@ -29,6 +29,7 @@ use crate::contacts::{PhotoMetadata, ProviderContacts};
 use crate::drafts::SendFailure;
 use crate::error::{Error, ProviderError, Result};
 use crate::ids::ThreadId;
+use crate::model::Label;
 use crate::mutation::Step;
 use crate::out_of_office::AutoReply;
 use crate::query::LabelIndex;
@@ -78,6 +79,10 @@ impl Provider for Gmail {
 
     fn labels(&self) -> BoxFuture<'_, Result<Labels>> {
         Box::pin(self.labels())
+    }
+
+    fn create_label<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Label>> {
+        Box::pin(self.create_label(name))
     }
 
     fn account(&self) -> BoxFuture<'_, Result<Account>> {
@@ -309,7 +314,7 @@ impl Provider for Gmail {
     fn refusal(&self, error: &ProviderError) -> SendFailure {
         match error {
             ProviderError::Gmail(error) => drafts::refusal(error),
-            ProviderError::Outlook(_) => SendFailure::Other,
+            ProviderError::Outlook(_) | ProviderError::ICloud(_) => SendFailure::Other,
         }
     }
 }

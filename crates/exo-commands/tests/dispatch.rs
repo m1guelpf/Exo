@@ -151,6 +151,26 @@ fn escape_clears_the_query_then_closes_the_palette() {
 }
 
 #[test]
+fn a_key_in_backticks_place_types_into_the_palette() {
+    let mut harness = harness();
+    harness.key_press_modifiers(CMD, Key::K);
+    harness.run_steps(2);
+    // A French Mac's `@` key, as egui reports it: the key and its text in one frame.
+    harness.input_mut().events.extend([
+        Event::Key {
+            key: Key::Backtick,
+            physical_key: Some(Key::Backtick),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        },
+        Event::Text("@".into()),
+    ]);
+    harness.run_steps(2);
+    assert_eq!(harness.state().commands.region(), Region::Command);
+}
+
+#[test]
 fn a_held_key_repeats_what_it_started_while_registrations_change() {
     let mut harness = harness();
     harness

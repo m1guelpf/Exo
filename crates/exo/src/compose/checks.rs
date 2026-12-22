@@ -1,6 +1,7 @@
 //! The checks Send runs first, in order, each with its alert copy. Checks offering "Send anyway"
 //! are passed over once the user picks it.
 
+use exo_auth::Provider;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -46,7 +47,7 @@ pub(crate) fn anyway(open: &Open) -> &'static str {
 }
 
 /// Microsoft's limit on recipients per message.
-const MAX_RECIPIENTS_OUTLOOK: usize = 500;
+const MAX_RECIPIENTS_FOLDERS: usize = 500;
 
 /// The first problem with sending `open` as `html` at `now`. `from_ok` says whether its From is
 /// one of the account's aliases, and `bypass` what's already been waved through.
@@ -56,7 +57,7 @@ pub(crate) fn check(
     from_ok: bool,
     bypass: Bypass,
     now: jiff::Timestamp,
-    outlook: bool,
+    provider: Provider,
 ) -> Option<Problem> {
     let almost = Some("Almost there…");
     let sorry = Some("Sorry!");
@@ -77,10 +78,10 @@ pub(crate) fn check(
             .as_ref()
             .is_none_or(|cid| html.contains(&format!("cid:{cid}")))
     });
-    if files::exceeds_limit(sent.map(|attachment| attachment.size), html, outlook) {
+    if files::exceeds_limit(sent.map(|attachment| attachment.size), html, provider) {
         return Some(Problem {
             title: sorry,
-            text: files::too_large_text(outlook).into(),
+            text: files::too_large_text(provider).into(),
             kind: Kind::Ok { focus_from: false },
         });
     }
@@ -103,15 +104,18 @@ pub(crate) fn check(
         });
     }
     let count = open.recipients().count();
-    let max_recipients = if outlook {
-        MAX_RECIPIENTS_OUTLOOK
+    let max_recipients = if provider.has_folders() {
+        MAX_RECIPIENTS_FOLDERS
     } else {
         recipients::MAX_RECIPIENTS
     };
     if count > max_recipients {
         let over = count - max_recipients;
         let noun = if over == 1 { "recipient" } else { "recipients" };
-        let service = if outlook { "Microsoft" } else { "Gmail" };
+        let service = match provider {
+            Provider::Microsoft => "Microsoft",
+            provider => provider.mail_name(),
+        };
         return Some(Problem {
             title: sorry,
             text: format!(
@@ -273,7 +277,14 @@ mod tests {
 
     fn first(open: &Open, bypass: Bypass) -> Option<Problem> {
         let html = open.editor.html();
-        check(open, &html, true, bypass, jiff::Timestamp::now(), false)
+        check(
+            open,
+            &html,
+            true,
+            bypass,
+            jiff::Timestamp::now(),
+            Provider::Google,
+        )
     }
 
     #[test]
@@ -337,7 +348,7 @@ mod tests {
                 true,
                 Bypass::default(),
                 jiff::Timestamp::now(),
-                true
+                Provider::Microsoft
             ),
             None
         );
@@ -354,7 +365,7 @@ mod tests {
                 true,
                 Bypass::default(),
                 jiff::Timestamp::now(),
-                true
+                Provider::Microsoft
             )
             .map(|p| p.text)
             .as_deref(),

@@ -105,6 +105,7 @@ use feedback::{Feedback, ToastKey};
 use keyboard::{Fire, KeyEvent, Keyboard, Live};
 use keys::Binding;
 use palette::Palette;
+pub use shortcuts::Mailbox;
 use shortcuts::Shortcuts;
 
 /// A registered command's action: the app's, or one the overlays handle themselves.
@@ -251,10 +252,10 @@ impl<A: Clone + 'static> Commands<A> {
         self.shortcuts.set_send_and_done(on);
     }
 
-    /// Says whether the account on screen is an Outlook / Microsoft account, which switches the
-    /// shortcuts sheet's wording and hides Gmail-only rows and sections.
-    pub fn set_outlook(&mut self, outlook: bool) {
-        self.shortcuts.set_outlook(outlook);
+    /// Says whose mail the account on screen has, which switches the shortcuts sheet's wording and
+    /// hides Gmail-only rows and sections.
+    pub fn set_mailbox(&mut self, mailbox: Mailbox) {
+        self.shortcuts.set_mailbox(mailbox);
     }
 
     /// Opens the shortcuts sheet.
@@ -379,20 +380,8 @@ impl<A: Clone + 'static> Commands<A> {
         };
         let keyboard = &mut self.keyboard;
         ctx.input_mut(|input| {
-            // egui-winit reports a key, then the text it types. A taken key's text goes with it.
-            let typed: Vec<Option<String>> = input
-                .events
-                .iter()
-                .skip(1)
-                .map(|event| {
-                    if let Event::Text(text) = event {
-                        Some(text.clone())
-                    } else {
-                        None
-                    }
-                })
-                .chain([None])
-                .collect();
+            // A taken key's text goes with it.
+            let typed = keys::typed(&input.events);
             let mut at = 0;
             let mut taken = false;
             input.events.retain(|event| {

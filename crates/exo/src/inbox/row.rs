@@ -4,6 +4,7 @@ use egui::{
     Color32, CornerRadius, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2, epaint::PathShape,
     pos2, text::LayoutJob, vec2,
 };
+use exo_auth::Provider;
 use exo_ui::{
     Family, Font, KeyTooltip, LabelChip, Placement, TextStyle, chip_hover,
     motion::{self, CubicBezier},
@@ -118,7 +119,7 @@ pub(super) struct State<'a> {
     /// Whether the provider can't be reached, which a send waiting to go says instead of the date.
     pub offline: bool,
     /// Whether the account is Outlook/Microsoft.
-    pub outlook: bool,
+    pub provider: Provider,
     /// For a search result with files, how far the strip of files under the row is scrolled.
     pub strip: Option<f32>,
 }
@@ -231,7 +232,7 @@ pub(super) fn paint(
         .rect(origin);
     if lively && let Some(area) = area {
         let response = ui.interact(area, id.with("status"), Sense::click());
-        if let Some(text) = status_tooltip(thread, state.outlook) {
+        if let Some(text) = status_tooltip(thread, state.provider) {
             // The tooltip's left edge is on the status's 0×0 box, and its middle 8px below that
             // box.
             KeyTooltip { text, keys: &[] }.show_at(
@@ -645,18 +646,20 @@ fn chevron(painter: &Painter, at: Pos2, direction: isize, color: Color32) {
 
 /// The status's tooltip: a failed draft's failure, else what the dot and the star/flag mean. Exo's
 /// reminders are all set by hand, so none is `an Auto Reminder`.
-fn status_tooltip(thread: &ThreadSummary, outlook: bool) -> Option<&'static str> {
+fn status_tooltip(thread: &ThreadSummary, provider: Provider) -> Option<&'static str> {
     if let Some(reason) = thread.failure {
-        return Some(failure::information(reason, outlook).notification);
+        return Some(failure::information(reason, provider).notification);
     }
     match (thread.reminder_unread(), thread.unread, thread.starred) {
-        (true, _, true) if outlook => Some("Conversation is Flagged and returned from a Reminder"),
+        (true, _, true) if provider.has_folders() => {
+            Some("Conversation is Flagged and returned from a Reminder")
+        }
         (true, _, true) => Some("Conversation is Starred and returned from a Reminder"),
         (true, _, false) => Some("Conversation returned from a Reminder"),
-        (false, true, true) if outlook => Some("Conversation is Flagged and Unread"),
+        (false, true, true) if provider.has_folders() => Some("Conversation is Flagged and Unread"),
         (false, true, true) => Some("Conversation is Starred and Unread"),
         (false, true, false) => Some("Conversation is Unread"),
-        (false, false, true) if outlook => Some("Conversation is Flagged"),
+        (false, false, true) if provider.has_folders() => Some("Conversation is Flagged"),
         (false, false, true) => Some("Conversation is Starred"),
         (false, false, false) => None,
     }
@@ -937,7 +940,9 @@ fn metadata(
     let ink = |color| if selected { ON_SELECTED } else { color };
     let (date, style, color, date_margin) = match (thread.failure, thread.scheduled) {
         (Some(reason), _) => (
-            failure::information(reason, state.outlook).title.to_owned(),
+            failure::information(reason, state.provider)
+                .title
+                .to_owned(),
             FAILED,
             ink(FAILED_INK),
             DATE_MARGIN,

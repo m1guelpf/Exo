@@ -2,6 +2,7 @@
 //! ⇧U/⇧S/⇧I/⇧R or the Filter Conversations picker, shown as a tab in the header. In search
 //! they're `is:` tokens in the query instead.
 
+use exo_auth::Provider;
 use std::collections::HashMap;
 
 use exo_commands::{Command, Commands, Region, SubPalette};
@@ -101,12 +102,16 @@ pub(crate) fn for_list(
 
 /// Registers the filter keys and the palette's Filter Conversations (or `Filter Unread
 /// Conversations` on Outlook) for the list on screen. `filterable` is false in a thread.
-pub(crate) fn register(commands: &mut Commands<commands::Action>, filterable: bool, outlook: bool) {
+pub(crate) fn register(
+    commands: &mut Commands<commands::Action>,
+    filterable: bool,
+    provider: Provider,
+) {
     if !filterable {
         return;
     }
     let act = |action: Action| commands::Action::Filter(action);
-    if outlook {
+    if provider.has_folders() {
         commands.add(
             Command::shortcut("shift+u", act(Action::Toggle(Filter::Unread)))
                 .key("shift+u")
@@ -179,9 +184,11 @@ pub(crate) fn picker(list: &ListId, current: Option<Filter>) -> SubPalette<comma
 impl crate::Mail {
     /// Carries out a filter command.
     pub(crate) fn filter_run(&mut self, action: Action, now: f64) {
-        let outlook = self.account.is_outlook();
+        let provider = self.account.provider();
         match action {
-            Action::Picker if outlook => self.filter_run(Action::Toggle(Filter::Unread), now),
+            Action::Picker if provider.has_folders() => {
+                self.filter_run(Action::Toggle(Filter::Unread), now)
+            }
             Action::Picker => {
                 let picker = picker(&self.list, self.filter);
                 self.commands.open_sub_palette(picker);
@@ -189,7 +196,7 @@ impl crate::Mail {
             Action::Clear => self.filter_set(None),
             Action::Toggle(filter)
                 if self.thread.is_none()
-                    && (!outlook || filter == Filter::Unread)
+                    && (!provider.has_folders() || filter == Filter::Unread)
                     && applies(&self.list, filter, self.filter) =>
             {
                 self.folders.close();

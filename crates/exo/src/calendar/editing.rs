@@ -142,7 +142,8 @@ impl crate::Mail {
     }
 
     /// Opens `form`, asking first if the open one would lose something.
-    pub(super) fn calendar_open_form(&mut self, form: EventForm) {
+    pub(super) fn calendar_open_form(&mut self, mut form: EventForm) {
+        form.fit_meeting_row(&self.calendar_writable());
         self.calendar.details = None;
         if self
             .calendar
@@ -776,7 +777,7 @@ impl crate::Mail {
         let Some(form) = &self.calendar.form else {
             return;
         };
-        if self.calendar_provider(&form.values.calendar) == CalendarProviderKind::Microsoft {
+        if self.calendar_provider(&form.values.calendar) != CalendarProviderKind::Google {
             return;
         }
         let values = &form.values;

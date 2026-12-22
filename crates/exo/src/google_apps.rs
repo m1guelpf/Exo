@@ -1,6 +1,7 @@
 //! The palette's provider app rows: Gmail, Google's other apps and Gmail settings on Google
 //! accounts, or `open Outlook` on Microsoft accounts.
 
+use exo_auth::Provider;
 use exo_commands::{Command, Commands};
 
 use crate::{commands::Action, thread::ThreadView};
@@ -14,6 +15,7 @@ pub enum App {
     Message(String),
     /// `open Outlook`.
     Outlook,
+    ICloud,
     Docs,
     Drive,
     Sheets,
@@ -51,6 +53,7 @@ impl App {
             Self::Gmail => ("OPEN_GMAIL", "open Gmail"),
             Self::Message(_) => ("OPEN_IN_GMAIL", "open in Gmail"),
             Self::Outlook => ("OPEN_OUTLOOK", "open Outlook"),
+            Self::ICloud => ("OPEN_ICLOUD_MAIL", "open iCloud Mail"),
             Self::Docs => ("OPEN_GOOGLE_DOCS", "open Google Docs"),
             Self::Drive => ("OPEN_GOOGLE_DRIVE", "open Google Drive"),
             Self::Sheets => ("OPEN_GOOGLE_SHEETS", "open Google Sheets"),
@@ -74,12 +77,15 @@ impl App {
         if matches!(self, Self::Outlook) {
             return format!("{}/mail/?shxr=0", outlook_origin(email));
         }
+        if matches!(self, Self::ICloud) {
+            return "https://www.icloud.com/mail".to_owned();
+        }
         let base = match self {
             Self::Gmail => "https://mail.google.com/mail/?shxr=0".to_owned(),
             Self::Message(id) => {
                 format!("https://mail.google.com/mail/?shxr=0&_shn={nonce}#all/{id}")
             }
-            Self::Outlook => unreachable!("handled above"),
+            Self::Outlook | Self::ICloud => unreachable!("handled above"),
             Self::Docs => "https://docs.google.com".to_owned(),
             Self::Drive => "https://drive.google.com/drive/".to_owned(),
             Self::Sheets => "https://docs.google.com/spreadsheets/".to_owned(),
@@ -130,11 +136,21 @@ pub fn target(thread: &ThreadView) -> Option<&str> {
     (!draft).then_some(id)
 }
 
-/// Registers the provider app rows. On Outlook accounts, only `open Outlook` is registered. On
+/// Registers the provider app rows. On Outlook and iCloud accounts, only `open Outlook` or
+/// `open iCloud Mail` is registered. On
 /// Google accounts, `open` is what an open thread opens in Gmail ([`target`]); without one, the
 /// first row opens Gmail.
-pub fn register(commands: &mut Commands<Action>, open: Option<&str>, outlook: bool) {
-    if outlook {
+pub fn register(commands: &mut Commands<Action>, open: Option<&str>, provider: Provider) {
+    if provider == Provider::ICloud {
+        let (id, title) = App::ICloud.row();
+        commands.add(
+            Command::new(id, title, Action::GoogleApp(App::ICloud))
+                .aliases(["iCloud"])
+                .icon("data/go-to"),
+        );
+        return;
+    }
+    if provider.has_folders() {
         let (id, title) = App::Outlook.row();
         commands.add(
             Command::new(id, title, Action::GoogleApp(App::Outlook))

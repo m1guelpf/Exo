@@ -55,7 +55,7 @@ pub(super) fn passed(headers: &[Header], provider: Provider) -> Option<Passed> {
         // Gmail always includes `(p=... sp=...)`; Exchange Online typically emits `dmarc=pass
         // action=none header.from=...` without a policy comment, so DNS `_dmarc` enforces it.
         (Provider::Microsoft, None) => true,
-        (Provider::Google, None) => false,
+        (Provider::Google | Provider::ICloud, None) => false,
     };
     policy_ok.then_some(Passed {
         domain: from_domain,
@@ -81,6 +81,8 @@ fn auth_results(headers: &[Header], provider: Provider) -> Option<&str> {
             (server.split_whitespace().next()? == "mx.google.com").then_some(results)
         }),
         Provider::Microsoft => exchange_auth_results(auth_headers.next()?),
+        // Apple doesn't say that it drops headers written in its name, so none count.
+        Provider::ICloud => None,
     }
 }
 

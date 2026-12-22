@@ -1,6 +1,6 @@
 [package]
 name = "exo-auth"
-description = "Google and Microsoft sign-in for Exo: installed-app OAuth with PKCE and a loopback redirect, refreshing access tokens, and the account list with refresh tokens in the Keychain."
+description = "Google, Microsoft and iCloud sign-in for Exo: installed-app OAuth with PKCE and a loopback redirect, refreshing access tokens, app-specific passwords, and the account list with its secrets in the Keychain."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,6 +11,7 @@ publish.workspace = true
 base64 = { workspace = true }
 getrandom = { workspace = true }
 gmail = { workspace = true }
+icloud = { workspace = true }
 jiff = { workspace = true }
 log = { workspace = true }
 outlook = { workspace = true }

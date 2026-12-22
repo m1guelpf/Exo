@@ -101,6 +101,32 @@ fn a_backtick_in_the_subject_types_but_closes_the_palette() {
 }
 
 #[test]
+fn a_french_keyboard_types_at_signs_and_angle_brackets_in_recipients() {
+    let mut app = start("writing-french-recipients");
+    app.key(Key::C);
+    // egui names both keys after their place on a US keyboard, where the backtick is.
+    app.type_text("pri");
+    type_key(&mut app, Key::Backtick, Modifiers::NONE, "@");
+    app.type_text("example.com");
+    app.key(Key::Enter);
+    app.type_text("Ada ");
+    type_key(&mut app, Key::Backtick, Modifiers::NONE, "<");
+    app.type_text("ada");
+    type_key(&mut app, Key::Backtick, Modifiers::NONE, "@");
+    app.type_text("example.com>");
+    app.key(Key::Enter);
+    let [to, ..] = app.mail().compose_recipients().expect("composing");
+    assert_eq!(to, ["pri@example.com", "ada@example.com"]);
+    app.press(Key::C, COMMAND | Modifiers::SHIFT);
+    app.type_text("sam");
+    type_key(&mut app, Key::Backtick, Modifiers::NONE, "@");
+    app.type_text("example.com");
+    app.key(Key::Enter);
+    let [_, cc, _] = app.mail().compose_recipients().expect("composing");
+    assert_eq!(cc, ["sam@example.com"]);
+}
+
+#[test]
 fn a_hyphen_starts_a_list_only_with_the_setting() {
     let mut app = start("writing-hyphen-off");
     new_message(&mut app);
