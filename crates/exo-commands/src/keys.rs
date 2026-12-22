@@ -5,7 +5,7 @@
 //! elsewhere. Shifted symbols mean Shift plus the US-layout key that types them, so `"#"` is
 //! Shift+3 and `"?"` is Shift+/.
 
-use egui::{Key, Modifiers, os::OperatingSystem};
+use egui::{Event, Key, Modifiers, os::OperatingSystem};
 
 /// A key plus the exact set of modifiers held with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -45,16 +45,30 @@ impl Chord {
     }
 
     /// Whether this is Escape or one of the keys that stand in for it: backtick and, on a Mac,
-    /// Ctrl+[.
-    pub(crate) fn is_escape(self, os: OperatingSystem) -> bool {
+    /// Ctrl+[. `typed` is the text the press types. egui names a key it doesn't know after its
+    /// place on a US keyboard, so a French Mac's `@` and `<` come in as Backtick too.
+    pub(crate) fn is_escape(self, os: OperatingSystem, typed: Option<&str>) -> bool {
         let ctrl_bracket = Self {
             ctrl: true,
             ..Self::plain(Key::OpenBracket)
         };
         self == Self::ESCAPE
-            || self == Self::plain(Key::Backtick)
+            || (self == Self::plain(Key::Backtick) && typed.is_none_or(|text| text == "`"))
             || (os == OperatingSystem::Mac && self == ctrl_bracket)
     }
+}
+
+/// The text each of `events` types if it's a key press: egui-winit reports a key, then its text.
+pub(crate) fn typed(events: &[Event]) -> Vec<Option<String>> {
+    events
+        .iter()
+        .skip(1)
+        .map(|event| match event {
+            Event::Text(text) => Some(text.clone()),
+            _ => None,
+        })
+        .chain([None])
+        .collect()
 }
 
 /// The US-layout key a shifted symbol is typed with.
@@ -273,7 +287,7 @@ mod tests {
 
     #[test]
     fn escape_has_stand_ins() {
-        let escape = |key, modifiers, os| Chord::from_event(key, modifiers).is_escape(os);
+        let escape = |key, modifiers, os| Chord::from_event(key, modifiers).is_escape(os, None);
         assert!(escape(Key::Escape, Modifiers::NONE, MAC));
         assert!(escape(Key::Backtick, Modifiers::NONE, MAC));
         assert!(escape(Key::OpenBracket, Modifiers::CTRL, MAC));
@@ -283,6 +297,9 @@ mod tests {
             OperatingSystem::Windows
         ));
         assert!(!escape(Key::Escape, Modifiers::SHIFT, MAC));
+        let backtick = Chord::from_event(Key::Backtick, Modifiers::NONE);
+        assert!(backtick.is_escape(MAC, Some("`")));
+        assert!(!backtick.is_escape(MAC, Some("@")), "a French Mac's @ key");
     }
 
     #[test]

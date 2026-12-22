@@ -1644,6 +1644,32 @@ fn the_details_date_opens_the_form_on_the_start_s_date() {
 }
 
 #[test]
+fn a_french_keyboard_types_an_at_sign_in_a_guest() {
+    let mut app = start("calendar-french-guest");
+    app.key(Key::Num2);
+    app.settle();
+    app.key(Key::B);
+    app.key(Key::Tab);
+    app.type_text("sam");
+    // The `@` key, which egui names after its place on a US keyboard.
+    app.harness.input_mut().events.extend([
+        Event::Key {
+            key: Key::Backtick,
+            physical_key: Some(Key::Backtick),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        },
+        Event::Text("@".into()),
+    ]);
+    app.harness.run_steps(1);
+    app.type_text("example.com");
+    app.key(Key::Enter);
+    let (_, guests) = app.mail().calendar_form_values().expect("the form");
+    assert_eq!(guests, ["sam@example.com"]);
+}
+
+#[test]
 fn a_guest_s_calendar_shows_beside_mine_and_their_chip_says_when_they_re_busy() {
     let mut app = start("calendar-guest-columns");
     app.key(Key::Num2);

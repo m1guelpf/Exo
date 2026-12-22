@@ -380,20 +380,8 @@ impl<A: Clone + 'static> Commands<A> {
         };
         let keyboard = &mut self.keyboard;
         ctx.input_mut(|input| {
-            // egui-winit reports a key, then the text it types. A taken key's text goes with it.
-            let typed: Vec<Option<String>> = input
-                .events
-                .iter()
-                .skip(1)
-                .map(|event| {
-                    if let Event::Text(text) = event {
-                        Some(text.clone())
-                    } else {
-                        None
-                    }
-                })
-                .chain([None])
-                .collect();
+            // A taken key's text goes with it.
+            let typed = keys::typed(&input.events);
             let mut at = 0;
             let mut taken = false;
             input.events.retain(|event| {

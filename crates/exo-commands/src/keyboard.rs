@@ -197,7 +197,7 @@ impl Keyboard {
                 entry
                     .bindings
                     .iter()
-                    .any(|binding| matches_single(binding, chord, os, entry.backtick))
+                    .any(|binding| matches_single(binding, chord, typed, os, entry.backtick))
             })?;
         if found.repeats {
             self.repeating = Some(Repeating {
@@ -273,12 +273,18 @@ fn newest(live: &[Live], test: impl Fn(&Binding) -> bool) -> Option<&Live> {
 
 /// Whether a single-chord binding matches `chord`. Escape also matches its stand-ins, and a
 /// backtick only where `backtick` is set.
-fn matches_single(binding: &Binding, chord: Chord, os: OperatingSystem, backtick: bool) -> bool {
+fn matches_single(
+    binding: &Binding,
+    chord: Chord,
+    typed: Option<&str>,
+    os: OperatingSystem,
+    backtick: bool,
+) -> bool {
     match binding.chords.as_slice() {
         [only] => {
             *only == chord
                 || (*only == Chord::ESCAPE
-                    && chord.is_escape(os)
+                    && chord.is_escape(os, typed)
                     && (backtick || chord.key != Key::Backtick))
         }
         _ => false,

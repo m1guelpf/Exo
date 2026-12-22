@@ -22,7 +22,7 @@ use crate::{
     Act, Hint,
     command::Command,
     dropdown::{Dropdown, DropdownState},
-    keys::Chord,
+    keys::{self, Chord},
     rank::{Ranked, rank_main, rank_rows},
 };
 
@@ -684,7 +684,9 @@ fn keyboard(
     let mut result = None;
     ctx.input_mut(|input| {
         let mut swallow_backtick = false;
+        let mut typed = keys::typed(&input.events).into_iter();
         input.events.retain(|event| {
+            let typed = typed.next().flatten();
             if swallow_backtick && matches!(event, Event::Text(text) if text == "`") {
                 swallow_backtick = false;
                 return false;
@@ -743,7 +745,7 @@ fn keyboard(
                 }
                 Key::Enter | Key::Tab if !*repeat => result = Some((Key::Enter, *modifiers)),
                 Key::Enter | Key::Tab => {}
-                _ if chord.is_escape(os) => {
+                _ if chord.is_escape(os, typed.as_deref()) => {
                     swallow_backtick = chord.key == Key::Backtick;
                     result = Some((Key::Escape, *modifiers));
                 }
