@@ -92,6 +92,7 @@ pub use log_in::LogIn;
 pub use signed_out::SignedOut;
 pub use teardown::Unopened;
 
+use exo_auth::Provider;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -331,7 +332,7 @@ pub(crate) struct ViewContext {
     pub trash_shown: bool,
     pub spam_view: bool,
     /// Whether the active account is Outlook/Microsoft.
-    pub outlook: bool,
+    pub provider: Provider,
 }
 
 impl ViewContext {
@@ -352,7 +353,7 @@ impl ViewContext {
             covered: None,
             trash_shown: false,
             spam_view: false,
-            outlook: false,
+            provider: Provider::Google,
         }
     }
 }
@@ -382,7 +383,7 @@ impl Mail {
         let ui_tasks = account::UiTasks::default();
         let attachment_files =
             attachment_files::AttachmentFiles::new(ctx, account.key(), ui_tasks.sender(ctx));
-        let outlook = account.is_outlook();
+        let provider = account.provider();
         let mut mail = Self {
             bodies: Bodies::new(ctx),
             thread: None,
@@ -417,7 +418,7 @@ impl Mail {
             asked_more_at: None,
             undoable: None,
             departing: Vec::new(),
-            pickers: pickers::Pickers::new(outlook),
+            pickers: pickers::Pickers::new(provider),
             bulk_dialogs: bulk::Dialogs::default(),
             unsubscribing: unsubscribe::State::default(),
             out_of_office: out_of_office::OutOfOffice::default(),

@@ -71,6 +71,42 @@ pub fn text_field(
     color: Color32,
     selection: Color32,
 ) -> egui::Response {
+    edit(ui, id, text, line, style, color, selection, false)
+}
+
+/// A [`text_field`] that shows a bullet for each character. Its text can't be copied out, has no
+/// right-click menu, and Find doesn't search it.
+pub fn password_field(
+    ui: &mut Ui,
+    id: Id,
+    text: &mut String,
+    line: Rect,
+    style: &TextStyle,
+    color: Color32,
+    selection: Color32,
+) -> egui::Response {
+    edit(ui, id, text, line, style, color, selection, true)
+}
+
+/// What a password field shows for `text`.
+fn bullets(text: &str) -> String {
+    "•".repeat(text.chars().count())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "text_field's arguments and whether to hide the text"
+)]
+fn edit(
+    ui: &mut Ui,
+    id: Id,
+    text: &mut String,
+    line: Rect,
+    style: &TextStyle,
+    color: Color32,
+    selection: Color32,
+    password: bool,
+) -> egui::Response {
     let style = &style.without_ligatures();
     let pixels_per_point = ui.ctx().pixels_per_point();
     // TextEdit puts a row's baseline where egui does, so shift it to where CSS puts it.
@@ -80,12 +116,18 @@ pub fn text_field(
     let phase = (line.left() * pixels_per_point).fract() / pixels_per_point;
     let rect = line.translate(vec2(-phase, style.baseline(ui.ctx()) - egui_baseline));
     let mut layouter = |ui: &Ui, text: &dyn TextBuffer, _wrap: f32| {
-        let mut job = style.line_job(text.as_str(), color, None);
+        let mut job = if password {
+            style.line_job(&bullets(text.as_str()), color, None)
+        } else {
+            style.line_job(text.as_str(), color, None)
+        };
         if let Some(first) = job.sections.first_mut() {
             first.leading_space += phase;
         }
         let mut galley = crate::text::layout(ui.ctx(), job);
-        crate::find::darken_matches(ui.ctx(), &mut galley);
+        if !password {
+            crate::find::darken_matches(ui.ctx(), &mut galley);
+        }
         galley
     };
     let clipped = ui.painter().with_clip_rect(line.intersect(ui.clip_rect()));
@@ -128,6 +170,7 @@ pub fn text_field(
                 );
                 let edit = TextEdit::singleline(text)
                     .id(id)
+                    .password(password)
                     .frame(Frame::NONE)
                     .margin(Margin::ZERO)
                     .desired_width(line.width())
@@ -140,8 +183,10 @@ pub fn text_field(
     let scroll_offset = (rect.left() - output.galley_pos.x).max(0.0);
     ctx.data_mut(|data| data.insert_temp(scroll_id(id), scroll_offset));
 
-    let highlights = crate::find::field(&clipped, output.galley_pos, &output.galley, style);
-    clipped.set(found, Shape::Vec(highlights));
+    if !password {
+        let highlights = crate::find::field(&clipped, output.galley_pos, &output.galley, style);
+        clipped.set(found, Shape::Vec(highlights));
+    }
     crate::emoji::paint(&clipped, output.galley_pos, &output.galley);
 
     let pressed = ctx.data(|data| data.get_temp::<Option<CCursorRange>>(pressed_id));
@@ -158,7 +203,8 @@ pub fn text_field(
         if !down {
             ctx.data_mut(|data| data.remove::<Option<CCursorRange>>(pressed_id));
         }
-        if response.secondary_clicked()
+        if !password
+            && response.secondary_clicked()
             && let Some(point) = response.interact_pointer_pos()
         {
             right_click(&ctx, id, text, line, style, point, pressed);

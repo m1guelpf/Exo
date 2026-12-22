@@ -1,6 +1,6 @@
 [package]
 name = "exo-store"
-description = "Exo's offline-first data layer: a per-account SQLite cache of its mail (Gmail or Outlook), the sync engine and the outbox."
+description = "Exo's offline-first data layer: a per-account SQLite cache of its mail (Gmail, Outlook or iCloud), the sync engine and the outbox."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,9 +8,11 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+base64 = { workspace = true }
 futures = { workspace = true }
 getrandom = { workspace = true }
 gmail = { workspace = true }
+icloud = { workspace = true }
 jiff = { workspace = true }
 libc = { workspace = true }
 log = { workspace = true }

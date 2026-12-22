@@ -40,6 +40,7 @@
 //! A section with no rows isn't drawn.
 
 use egui::{Color32, Rect, Sense, Ui, pos2, vec2};
+use exo_auth::Provider;
 use exo_ui::{Family, Font, LinesTooltip, TextStyle, TooltipPart, motion, palette};
 
 use super::{Action, Dialog, Toggle, Triage};
@@ -245,7 +246,7 @@ pub fn show(
     scroll: &mut Scroll,
     settings: &exo_store::Settings,
     exos: ExoRows,
-    outlook: bool,
+    provider: Provider,
 ) -> Option<Action> {
     let ctx = ui.ctx().clone();
     let tokens = palette(&ctx);
@@ -288,8 +289,16 @@ pub fn show(
                 section
                     .rows
                     .iter()
+                    .filter(|(_, action)| {
+                        provider.has_rules()
+                            || !matches!(
+                                action,
+                                Action::Open(Dialog::BlockedSenders) | Action::OutOfOffice
+                            )
+                    })
                     .map(|(title, action)| {
-                        let title = if outlook && matches!(action, Action::Open(Dialog::Signatures))
+                        let title = if provider.has_folders()
+                            && matches!(action, Action::Open(Dialog::Signatures))
                         {
                             "Signature"
                         } else {
@@ -499,7 +508,7 @@ pub(crate) fn footer_shadow(ui: &Ui, pane: Rect, rem: f32, on: bool) {
 mod tests {
     use super::*;
 
-    fn click_for(at: egui::Pos2, warn: Option<bool>, outlook: bool) -> Option<Action> {
+    fn click_for(at: egui::Pos2, warn: Option<bool>, provider: Provider) -> Option<Action> {
         let ctx = egui::Context::default();
         exo_ui::install(&ctx).expect("the system fonts load");
         let pane = Rect::from_min_size(egui::Pos2::ZERO, vec2(400.0, 1300.0));
@@ -528,7 +537,7 @@ mod tests {
                         open_at_login: Some(false),
                         warn_before_quitting: warn,
                     },
-                    outlook,
+                    provider,
                 ) {
                     clicked = Some(action);
                 }
@@ -541,7 +550,7 @@ mod tests {
     /// Clicks at `at` on the menu at 400×1300 (all of it, unscrolled), with `Open at Login` off
     /// and `Warn Before Quitting` as `warn` has it, and returns the action clicked.
     fn click_with(at: egui::Pos2, warn: Option<bool>) -> Option<Action> {
-        click_for(at, warn, false)
+        click_for(at, warn, Provider::Google)
     }
 
     /// [`click_with`], without `Warn Before Quitting`.
@@ -686,15 +695,15 @@ mod tests {
     #[test]
     fn outlook_menu_shows_blocked_senders() {
         assert_eq!(
-            click_for(pos2(32.0 + 5.0, 844.0), None, true),
+            click_for(pos2(32.0 + 5.0, 844.0), None, Provider::Microsoft),
             Some(Action::Open(Dialog::AutoBcc))
         );
         assert_eq!(
-            click_for(pos2(32.0 + 5.0, 868.0), None, true),
+            click_for(pos2(32.0 + 5.0, 868.0), None, Provider::Microsoft),
             Some(Action::Open(Dialog::BlockedSenders))
         );
         assert_eq!(
-            click_for(pos2(32.0 + 5.0, 892.0), None, true),
+            click_for(pos2(32.0 + 5.0, 892.0), None, Provider::Microsoft),
             Some(Action::Open(Dialog::Downloads))
         );
     }

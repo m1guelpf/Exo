@@ -99,7 +99,7 @@ pub use dialog::{
 pub use dialog_select::{DialogMenuKind, DialogSelect, DialogSelectEvent, DialogSelectState};
 pub use field::{
     FieldMenu, field_index, field_index_scrolled, field_scroll_offset, field_x, field_x_scrolled,
-    focus_field, take_field_menu, text_field,
+    focus_field, password_field, take_field_menu, text_field,
 };
 pub use focus_order::{hold_arrows, list_keys, tab_order, tab_within};
 pub use fonts::{Face, Family, Font};

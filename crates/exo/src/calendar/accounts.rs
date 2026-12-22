@@ -19,21 +19,16 @@ fn calendar_account_provider(key: &str, account: &CalendarAccount) -> CalendarPr
 }
 
 /// The winning signed-in `(account_key, provider)` for `email` under `settings`: the primary mail
-/// account always wins for `own_email`; otherwise the first authed entry matching `email` in
-/// `settings.calendar_accounts`.
+/// account always wins for `own_email` when it has calendars (`own_calendars`); otherwise the first
+/// authed entry matching `email` in `settings.calendar_accounts`.
 fn winning_account_for_email(
     settings: &Settings,
     own_key: &str,
     own_email: &str,
-    own_outlook: bool,
+    own_calendars: Option<CalendarProviderKind>,
     email: &str,
 ) -> Option<(String, CalendarProviderKind)> {
-    if email.eq_ignore_ascii_case(own_email) {
-        let provider = if own_outlook {
-            CalendarProviderKind::Microsoft
-        } else {
-            CalendarProviderKind::Google
-        };
+    if let Some(provider) = own_calendars.filter(|_| email.eq_ignore_ascii_case(own_email)) {
         return Some((own_key.to_owned(), provider));
     }
     settings
@@ -49,15 +44,15 @@ fn outlook_emails_for(
     settings: &Settings,
     own_key: &str,
     own_email: &str,
-    own_outlook: bool,
+    own_calendars: Option<CalendarProviderKind>,
 ) -> Vec<String> {
     let mut emails = Vec::new();
-    if own_outlook {
+    if own_calendars == Some(CalendarProviderKind::Microsoft) {
         emails.push(own_email.to_owned());
     }
     for (key, account) in &settings.calendar_accounts {
         let addr = account.email_for(key);
-        if addr.eq_ignore_ascii_case(own_email)
+        if (own_calendars.is_some() && addr.eq_ignore_ascii_case(own_email))
             || emails
                 .iter()
                 .any(|seen: &String| seen.eq_ignore_ascii_case(addr))
@@ -65,7 +60,7 @@ fn outlook_emails_for(
             continue;
         }
         if matches!(
-            winning_account_for_email(settings, own_key, own_email, own_outlook, addr),
+            winning_account_for_email(settings, own_key, own_email, own_calendars, addr),
             Some((_, CalendarProviderKind::Microsoft))
         ) {
             emails.push(addr.to_owned());
@@ -86,6 +81,15 @@ pub(crate) enum SignInFor {
 }
 
 impl crate::Mail {
+    /// Whose calendars the mail account has, or `None` for iCloud, which has none Exo reads.
+    pub(super) fn own_calendars(&self) -> Option<CalendarProviderKind> {
+        match self.account.provider() {
+            exo_auth::Provider::Google => Some(CalendarProviderKind::Google),
+            exo_auth::Provider::Microsoft => Some(CalendarProviderKind::Microsoft),
+            exo_auth::Provider::ICloud => None,
+        }
+    }
+
     /// The primary calendar's ID for the mail account: its loaded primary calendar ID, or
     /// `"primary"` on Outlook / the account email on Google before calendars finish loading.
     pub(super) fn calendar_primary_id(&self) -> String {
@@ -101,7 +105,7 @@ impl crate::Mail {
         {
             return found.calendar.id.clone();
         }
-        if self.account.is_outlook() {
+        if self.own_calendars() == Some(CalendarProviderKind::Microsoft) {
             "primary".to_owned()
         } else {
             self.account.email().to_owned()
@@ -188,11 +192,15 @@ impl crate::Mail {
     }
 
     /// The email addresses of other calendar accounts that are signed out (and have no other
-    /// signed-in calendar account with the same address).
+    /// signed-in calendar account with the same address), and the mail account's own when it has no
+    /// calendars and no calendar account has its address.
     pub(crate) fn calendar_signed_out(&self) -> Vec<String> {
         let primary_email = self.account.email();
         let settings = self.account.settings();
-        let authed_emails: Vec<&str> = std::iter::once(primary_email)
+        // An account without calendars answers its invites from one at its address.
+        let own = self.own_calendars().map(|_| primary_email);
+        let authed_emails: Vec<&str> = own
+            .into_iter()
             .chain(
                 settings
                     .calendar_accounts
@@ -202,6 +210,12 @@ impl crate::Mail {
             )
             .collect();
         let mut signed_out = Vec::new();
+        if !authed_emails
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(primary_email))
+        {
+            signed_out.push(primary_email.to_owned());
+        }
         for (key, account) in &settings.calendar_accounts {
             if account.authed {
                 continue;
@@ -226,7 +240,7 @@ impl crate::Mail {
             self.account.settings(),
             self.account.key(),
             self.account.email(),
-            self.account.is_outlook(),
+            self.own_calendars(),
         )
     }
 
@@ -249,7 +263,7 @@ impl crate::Mail {
             self.account.settings(),
             self.account.key(),
             self.account.email(),
-            self.account.is_outlook(),
+            self.own_calendars(),
             &email,
         );
         let data = self.account.calendar().data();
@@ -409,7 +423,12 @@ mod tests {
         );
 
         assert_eq!(
-            outlook_emails_for(&settings, "alice@company.com", "alice@company.com", false),
+            outlook_emails_for(
+                &settings,
+                "alice@company.com",
+                "alice@company.com",
+                Some(CalendarProviderKind::Google)
+            ),
             vec!["dana@company.com"]
         );
         assert_eq!(
@@ -417,7 +436,7 @@ mod tests {
                 &settings,
                 "alice@company.com",
                 "alice@company.com",
-                false,
+                Some(CalendarProviderKind::Google),
                 "alice@company.com"
             ),
             Some(("alice@company.com".into(), CalendarProviderKind::Google))
@@ -427,7 +446,7 @@ mod tests {
                 &settings,
                 "alice@company.com",
                 "alice@company.com",
-                false,
+                Some(CalendarProviderKind::Google),
                 "dana@company.com"
             ),
             Some((
@@ -440,7 +459,7 @@ mod tests {
                 &settings,
                 "alice@company.com",
                 "alice@company.com",
-                false,
+                Some(CalendarProviderKind::Google),
                 "bob@company.com"
             ),
             None
@@ -452,7 +471,7 @@ mod tests {
                 &settings,
                 "microsoft alice@company.com",
                 "alice@company.com",
-                true
+                Some(CalendarProviderKind::Microsoft)
             ),
             vec!["alice@company.com", "dana@company.com"]
         );

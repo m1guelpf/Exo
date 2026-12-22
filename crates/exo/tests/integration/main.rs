@@ -15,6 +15,7 @@ mod desktop;
 mod find;
 mod first_run;
 mod hints;
+mod icloud;
 mod images;
 mod inbox_rows;
 mod inline_images;

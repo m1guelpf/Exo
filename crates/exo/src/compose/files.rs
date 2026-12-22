@@ -2,6 +2,7 @@
 //! would make the message too large for Gmail is refused, and the rest are copied into the
 //! account's draft files.
 
+use exo_auth::Provider;
 use std::path::{Path, PathBuf};
 
 use exo_store::{AttachmentSource, DraftAttachment};
@@ -10,6 +11,8 @@ use exo_store::{AttachmentSource, DraftAttachment};
 const MAX_MESSAGE: u64 = 35_882_577;
 /// Outlook's limit on a whole message (33 MB).
 const MAX_MESSAGE_OUTLOOK: u64 = 33 * 1024 * 1024;
+/// iCloud's limit on a whole message, as its outgoing server gives it (`SIZE`).
+const MAX_MESSAGE_ICLOUD: u64 = 28_319_744;
 /// What's left for headers and the like.
 const HEADROOM: u64 = 256 * 1024;
 
@@ -32,11 +35,17 @@ const TRY_AGAIN: &str =
     "This can happen if you attach a file while it is being saved. Please try again.";
 
 /// Alert text when a message exceeds the provider's maximum size.
-pub(crate) fn too_large_text(outlook: bool) -> &'static str {
-    if outlook {
-        "This message is too large for Outlook. Shorten the message or remove attachments."
-    } else {
-        "This message is too large for Gmail. Shorten the message or remove attachments."
+pub(crate) fn too_large_text(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Google => {
+            "This message is too large for Gmail. Shorten the message or remove attachments."
+        }
+        Provider::Microsoft => {
+            "This message is too large for Outlook. Shorten the message or remove attachments."
+        }
+        Provider::ICloud => {
+            "This message is too large for iCloud. Shorten the message or remove attachments."
+        }
     }
 }
 
@@ -48,7 +57,7 @@ pub(crate) fn add(
     kept: &[DraftAttachment],
     html: &str,
     folder: &Path,
-    outlook: bool,
+    provider: Provider,
 ) -> (Vec<DraftAttachment>, Option<Notice>) {
     // A folder in a drop attaches nothing.
     if paths.iter().any(|path| path.is_dir()) {
@@ -82,8 +91,8 @@ pub(crate) fn add(
         .iter()
         .map(|attachment| attachment.size)
         .chain(rest.iter().map(|(_, _, size)| size.unwrap_or(0)));
-    if exceeds_limit(sizes, html, outlook) {
-        let text = too_large_text(outlook).into();
+    if exceeds_limit(sizes, html, provider) {
+        let text = too_large_text(provider).into();
         return (Vec::new(), Some(Notice { title: None, text }));
     }
     let mut added = Vec::new();
@@ -134,17 +143,17 @@ pub(crate) fn add_inline(
     kept: &[DraftAttachment],
     html: &str,
     folder: &Path,
-    outlook: bool,
+    provider: Provider,
 ) -> Result<DraftAttachment, Notice> {
     let size = bytes.len() as u64;
     if exceeds_limit(
         kept.iter().map(|attachment| attachment.size).chain([size]),
         html,
-        outlook,
+        provider,
     ) {
         return Err(Notice {
             title: None,
-            text: too_large_text(outlook).into(),
+            text: too_large_text(provider).into(),
         });
     }
     let uuid = super::factory::uuid_v4();
@@ -222,18 +231,18 @@ fn is_blocked(name: &str) -> bool {
         .is_some_and(|(_, extension)| BLOCKED.contains(&extension.to_ascii_lowercase().as_str()))
 }
 
-/// Whether the message would be over the provider's limit (Gmail or Outlook). It counts each
+/// Whether the message would be over the provider's limit. It counts each
 /// attachment as base64 with line breaks and part headers, the HTML twice as quoted-printable
 /// (the text alternative is about as long), and headroom.
 pub(crate) fn exceeds_limit(
     sizes: impl IntoIterator<Item = u64>,
     html: &str,
-    outlook: bool,
+    provider: Provider,
 ) -> bool {
-    let limit = if outlook {
-        MAX_MESSAGE_OUTLOOK
-    } else {
-        MAX_MESSAGE
+    let limit = match provider {
+        Provider::Google => MAX_MESSAGE,
+        Provider::Microsoft => MAX_MESSAGE_OUTLOOK,
+        Provider::ICloud => MAX_MESSAGE_ICLOUD,
     };
     let attachments: u64 = sizes
         .into_iter()
@@ -247,7 +256,7 @@ pub(crate) fn exceeds_limit(
 
 #[cfg(test)]
 pub(crate) fn exceeds_gmail_limit(sizes: impl IntoIterator<Item = u64>, html: &str) -> bool {
-    exceeds_limit(sizes, html, false)
+    exceeds_limit(sizes, html, Provider::Google)
 }
 
 /// `text`'s size as quoted-printable.
@@ -372,7 +381,13 @@ mod tests {
         let tool = write("setup.EXE", b"MZ");
         let blank = write("blank.txt", b"");
         let files = dir.join("files");
-        let (added, notice) = add(&[plan.clone(), tool.clone()], &[], "", &files, false);
+        let (added, notice) = add(
+            &[plan.clone(), tool.clone()],
+            &[],
+            "",
+            &files,
+            Provider::Google,
+        );
         assert_eq!(added.len(), 1);
         assert_eq!(
             (
@@ -390,15 +405,21 @@ mod tests {
             notice.expect("an alert").text,
             "\"setup.EXE\" has been blocked for security reasons."
         );
-        let (added, notice) = add(std::slice::from_ref(&blank), &[], "", &files, false);
+        let (added, notice) = add(
+            std::slice::from_ref(&blank),
+            &[],
+            "",
+            &files,
+            Provider::Google,
+        );
         assert!(added.is_empty());
         assert_eq!(notice.expect("an alert").title, Some("File is empty…"));
-        let (_, notice) = add(&[tool, blank], &[], "", &files, false);
+        let (_, notice) = add(&[tool, blank], &[], "", &files, Provider::Google);
         assert_eq!(
             notice.expect("an alert").text,
             "2 files have been blocked for security reasons or because they had no content."
         );
-        let (added, notice) = add(&[dir.clone(), plan], &[], "", &files, false);
+        let (added, notice) = add(&[dir.clone(), plan], &[], "", &files, Provider::Google);
         assert!(
             added.is_empty()
                 && notice

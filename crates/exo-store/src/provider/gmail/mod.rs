@@ -309,7 +309,7 @@ impl Provider for Gmail {
     fn refusal(&self, error: &ProviderError) -> SendFailure {
         match error {
             ProviderError::Gmail(error) => drafts::refusal(error),
-            ProviderError::Outlook(_) => SendFailure::Other,
+            ProviderError::Outlook(_) | ProviderError::ICloud(_) => SendFailure::Other,
         }
     }
 }

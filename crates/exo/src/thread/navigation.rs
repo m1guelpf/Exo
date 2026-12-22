@@ -1,6 +1,7 @@
 //! Message triage, expansion/navigation commands, `ViewContext` synchronization, and pointer/hover
 //! interactions on [`ThreadView`].
 
+use exo_auth::Provider;
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -59,7 +60,7 @@ pub(super) struct ActionState {
     /// Whether Gmail/Outlook can be reached.
     pub(super) online: bool,
     /// Whether the account is Outlook/Microsoft.
-    pub(super) outlook: bool,
+    pub(super) provider: Provider,
     /// Whether headers show full sender names (`showSenderFullNames`).
     pub(super) full_names: bool,
 }
@@ -83,7 +84,7 @@ impl ActionState {
             hint: None,
             now,
             online: true,
-            outlook: false,
+            provider: Provider::Google,
             full_names: false,
         }
     }
@@ -122,7 +123,7 @@ impl ThreadView {
         let trash_changed = self.action.trash_shown != context.trash_shown;
         self.action.now = context.now.clone();
         self.action.online = context.online;
-        self.action.outlook = context.outlook;
+        self.action.provider = context.provider;
         self.action.full_names = context.full_names;
         self.action.joined = context.joined;
         self.action.pending = context.pending.get(&self.id).cloned();

@@ -24,6 +24,7 @@ use crate::ids::{Filter, ListId, ThreadId};
 use crate::model::{Cursor, Label, LabelKind, ListCount, RecentThread, ThreadDetail, ThreadPage};
 use crate::provider::Provider;
 use crate::provider::gmail::Gmail;
+use crate::provider::icloud::ICloud;
 use crate::provider::outlook::Outlook;
 use crate::queue::FlushGate;
 use crate::quota::{Lane, Quota};
@@ -52,6 +53,15 @@ pub enum Remote {
         /// Access tokens for it.
         tokens: Arc<dyn outlook::TokenProvider>,
     },
+    /// An iCloud Mail account, over IMAP and SMTP.
+    ICloud {
+        /// Where the mail servers are.
+        endpoints: icloud::Endpoints,
+        /// The account's address.
+        email: String,
+        /// Its app-specific password.
+        passwords: Arc<dyn icloud::PasswordProvider>,
+    },
 }
 
 impl Remote {
@@ -74,11 +84,25 @@ impl Remote {
         }
     }
 
+    /// The iCloud Mail account `email` at `endpoints`, signed in to with `passwords`.
+    pub fn icloud(
+        endpoints: icloud::Endpoints,
+        email: &str,
+        passwords: impl icloud::PasswordProvider + 'static,
+    ) -> Self {
+        Self::ICloud {
+            endpoints,
+            email: email.to_owned(),
+            passwords: Arc::new(passwords),
+        }
+    }
+
     /// The provider, as a store records the one it was made for.
     fn provider(&self) -> &'static str {
         match self {
             Self::Gmail { .. } => "gmail",
             Self::Outlook { .. } => "outlook",
+            Self::ICloud { .. } => "icloud",
         }
     }
 
@@ -92,6 +116,8 @@ impl Remote {
             Self::Outlook { endpoints, .. } => {
                 (*endpoints == outlook::Endpoints::microsoft()).then_some(Quota::GRAPH)
             }
+            // Apple names no limit on reading mail.
+            Self::ICloud { .. } => None,
         }
     }
 }
@@ -305,7 +331,7 @@ impl Store {
         let (mail, gmail, primary_calendar): (
             Arc<dyn Provider>,
             _,
-            Arc<dyn crate::calendar::provider::CalendarProvider>,
+            Option<Arc<dyn crate::calendar::provider::CalendarProvider>>,
         ) = match remote {
             Remote::Gmail { endpoints, tokens } => {
                 let client = Client::new(endpoints, tokens);
@@ -328,7 +354,7 @@ impl Store {
                         dir.as_ref(),
                         Some(mail.clone()),
                     ));
-                (mail, Some(gmail), cal)
+                (mail, Some(gmail), Some(cal))
             }
             Remote::Outlook { endpoints, tokens } => {
                 let client = outlook::Client::new(endpoints, tokens);
@@ -349,11 +375,27 @@ impl Store {
                         dir.as_ref(),
                         Some(mail.clone()),
                     ));
-                (mail, None, cal)
+                (mail, None, Some(cal))
+            }
+            Remote::ICloud {
+                endpoints,
+                email,
+                passwords,
+            } => {
+                let mail: Arc<dyn Provider> = Arc::new(ICloud::new(
+                    icloud::Client::new(endpoints, &email, passwords),
+                    options.backoff,
+                    options.debounce,
+                    dir.as_ref(),
+                    &index_path(dir.as_ref(), account),
+                )?);
+                (mail, None, None)
             }
         };
-        let mut calendar_accounts = HashMap::new();
-        calendar_accounts.insert(account.to_owned(), primary_calendar);
+        let calendar_accounts: HashMap<_, _> = primary_calendar
+            .map(|calendar| (account.to_owned(), calendar))
+            .into_iter()
+            .collect();
         Ok(Self {
             inner: Arc::new(Inner {
                 db,
@@ -425,6 +467,7 @@ impl Store {
             let file = dir.join(format!("{account}.sqlite3{suffix}"));
             gone(file.clone(), std::fs::remove_file(&file))?;
         }
+        delete_index(dir, account)?;
         // A store kept beside its files keeps its parts there too (mock-servers', the app's).
         for folder in ["files", "parts"] {
             let folder = dir.join(format!("{account}.{folder}"));
@@ -444,6 +487,7 @@ impl Store {
     /// made.
     pub async fn clear_cache(dir: impl AsRef<Path>, account: &str) -> Result<()> {
         check_account(account)?;
+        delete_index(dir.as_ref(), account)?;
         db::clear(&dir.as_ref().join(format!("{account}.sqlite3"))).await
     }
 
@@ -1328,6 +1372,29 @@ pub(crate) async fn reindex_many(
         }
         if has_participants {
             participants.exec(exec).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Where `account`'s mailbox index is, for a provider that keeps one ([`ICloud`]).
+fn index_path(dir: &Path, account: &str) -> PathBuf {
+    dir.join(format!("{account}.index.sqlite3"))
+}
+
+/// Deletes `account`'s mailbox index, if there's one. It's made again from the mailbox.
+fn delete_index(dir: &Path, account: &str) -> Result<()> {
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let mut path = index_path(dir, account).into_os_string();
+        path.push(suffix);
+        match std::fs::remove_file(&path) {
+            Err(source) if source.kind() != std::io::ErrorKind::NotFound => {
+                return Err(Error::Delete {
+                    path: path.into(),
+                    source,
+                });
+            }
+            _ => {}
         }
     }
     Ok(())

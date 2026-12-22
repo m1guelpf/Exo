@@ -31,10 +31,20 @@ pub struct Fixture {
     now: Arc<Mutex<jiff::Zoned>>,
     /// Takes People API connections and never answers, for [`start_with_silent_people`].
     _silent: Option<std::net::TcpListener>,
-    /// The account signs in as a Microsoft account, its mail Outlook's ([`start_outlook`]).
-    microsoft: bool,
+    /// Whose mail the account's is ([`start_outlook`], [`start_icloud`]).
+    service: Service,
+    /// iCloud Mail, for [`start_icloud`].
+    pub icloud: Option<mock_servers::ICloudServer>,
     /// Last, so the app is gone before its store is.
     dir: Dir,
+}
+
+/// Whose mail the account's is.
+#[derive(Clone)]
+enum Service {
+    Google,
+    Microsoft,
+    ICloud(icloud::Endpoints),
 }
 
 /// The running app's harness. [`Fixture::relaunch`] empties it to quit the app before the next one
@@ -76,7 +86,8 @@ pub fn start(name: &str) -> Fixture {
         false,
         true,
         &|_| {},
-        false,
+        Service::Google,
+        None,
     )
 }
 
@@ -88,7 +99,8 @@ pub fn start_with_settings(name: &str, change: &dyn Fn(&mut exo_store::Settings)
         false,
         true,
         change,
-        false,
+        Service::Google,
+        None,
     )
 }
 
@@ -100,7 +112,8 @@ pub fn start_with_silent_people(name: &str) -> Fixture {
         true,
         true,
         &|_| {},
-        false,
+        Service::Google,
+        None,
     )
 }
 
@@ -112,7 +125,8 @@ pub fn start_new_account(name: &str) -> Fixture {
         false,
         false,
         &|_| {},
-        false,
+        Service::Google,
+        None,
     )
 }
 
@@ -122,7 +136,7 @@ pub fn start_with_contact_photos(name: &str) -> Fixture {
         contact_photos: true,
         ..mock_servers::Config::default()
     };
-    start_with(name, config, false, true, &|_| {}, false)
+    start_with(name, config, false, true, &|_| {}, Service::Google, None)
 }
 
 /// [`start`], with the mock's account signed in as a Microsoft account, its mail Outlook's.
@@ -133,7 +147,8 @@ pub fn start_outlook(name: &str) -> Fixture {
         false,
         true,
         &|_| {},
-        true,
+        Service::Microsoft,
+        None,
     )
 }
 
@@ -145,7 +160,8 @@ pub fn start_outlook_new_account(name: &str) -> Fixture {
         false,
         false,
         &|_| {},
-        true,
+        Service::Microsoft,
+        None,
     )
 }
 
@@ -155,7 +171,29 @@ pub fn start_outlook_with_contact_photos(name: &str) -> Fixture {
         contact_photos: true,
         ..mock_servers::Config::default()
     };
-    start_with(name, config, false, true, &|_| {}, true)
+    start_with(name, config, false, true, &|_| {}, Service::Microsoft, None)
+}
+
+/// [`start`], with the mock's account as an iCloud one, its mail read over IMAP.
+pub fn start_icloud(name: &str) -> Fixture {
+    let config = mock_servers::Config::default();
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let server = runtime
+        .block_on(mock_servers::ICloudServer::start(
+            &config,
+            mock_servers::Extensions::All,
+        ))
+        .expect("iCloud starts");
+    let service = Service::ICloud(server.endpoints());
+    start_with(
+        name,
+        config,
+        false,
+        true,
+        &|_| {},
+        service,
+        Some((runtime, server)),
+    )
 }
 
 fn start_with(
@@ -164,10 +202,14 @@ fn start_with(
     silent_people: bool,
     one_inbox: bool,
     change: &dyn Fn(&mut exo_store::Settings),
-    microsoft: bool,
+    service: Service,
+    icloud: Option<(tokio::runtime::Runtime, mock_servers::ICloudServer)>,
 ) -> Fixture {
     let now = Arc::new(Mutex::new(config.now.clone()));
-    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let (runtime, icloud) = match icloud {
+        Some((runtime, server)) => (runtime, Some(server)),
+        None => (tokio::runtime::Runtime::new().expect("runtime"), None),
+    };
     let server = runtime
         .block_on(mock_servers::MockServer::start(config))
         .expect("mock starts");
@@ -188,7 +230,7 @@ fn start_with(
     let _ = std::fs::remove_dir_all(&dir);
     if one_inbox {
         runtime.block_on(async {
-            let credentials = credentials(&endpoints, microsoft);
+            let credentials = credentials(&endpoints, &service);
             let store = exo_store::Store::open(&dir, &credentials.key(), remote(&credentials))
                 .await
                 .expect("store opens");
@@ -199,7 +241,7 @@ fn start_with(
             store.save_settings(&settings).await.expect("settings save");
         });
     }
-    let mut harness = launch(&dir, &endpoints, &now, microsoft);
+    let mut harness = launch(&dir, &endpoints, &now, &service);
     use_split_library(&mut harness, None);
     let mut fixture = Fixture {
         harness: Running(Some(harness)),
@@ -208,7 +250,8 @@ fn start_with(
         endpoints,
         now,
         _silent: silent,
-        microsoft,
+        service,
+        icloud,
         dir: Dir(dir),
     };
     fixture.settle();
@@ -228,22 +271,28 @@ fn use_split_library(
 /// The mock's account.
 const ACCOUNT: &str = "maya@brightmoor.co";
 
-/// The mock's account, as Google's or (`microsoft`) as Microsoft's, at `endpoints`.
-fn credentials(endpoints: &gmail::Endpoints, microsoft: bool) -> Credentials {
-    if microsoft {
-        Credentials::Outlook {
+/// The mock's account as `service`'s, Google's and Microsoft's at `endpoints`.
+fn credentials(endpoints: &gmail::Endpoints, service: &Service) -> Credentials {
+    match service {
+        Service::Microsoft => Credentials::Outlook {
             email: ACCOUNT.into(),
             endpoints: outlook::Endpoints::mock(&endpoints.gmail),
             tokens: std::sync::Arc::new(outlook::StaticToken(
                 mock_servers::DEV_ACCESS_TOKEN.into(),
             )),
-        }
-    } else {
-        Credentials::Gmail {
+        },
+        Service::Google => Credentials::Gmail {
             email: ACCOUNT.into(),
             endpoints: endpoints.clone(),
             tokens: std::sync::Arc::new(gmail::StaticToken(mock_servers::DEV_ACCESS_TOKEN.into())),
-        }
+        },
+        Service::ICloud(endpoints) => Credentials::ICloud {
+            email: ACCOUNT.into(),
+            endpoints: endpoints.clone(),
+            passwords: std::sync::Arc::new(icloud::StaticPassword(
+                mock_servers::ICLOUD_PASSWORD.into(),
+            )),
+        },
     }
 }
 
@@ -256,6 +305,15 @@ fn remote(credentials: &Credentials) -> exo_store::Remote {
         Credentials::Outlook {
             endpoints, tokens, ..
         } => exo_store::Remote::Outlook { endpoints, tokens },
+        Credentials::ICloud {
+            email,
+            endpoints,
+            passwords,
+        } => exo_store::Remote::ICloud {
+            endpoints,
+            email,
+            passwords,
+        },
     }
 }
 
@@ -264,11 +322,11 @@ fn launch(
     dir: &Path,
     endpoints: &gmail::Endpoints,
     now: &Arc<Mutex<jiff::Zoned>>,
-    microsoft: bool,
+    service: &Service,
 ) -> Harness<'static, App> {
     let now = now.clone();
     let clock = Clock::new(move || now.lock().expect("the clock's lock").clone());
-    let credentials = credentials(endpoints, microsoft);
+    let credentials = credentials(endpoints, service);
     let assets = exo::assets_dir();
     let store_dir = dir.to_owned();
     let mut harness = Harness::builder()
@@ -297,7 +355,7 @@ impl Fixture {
             &self.dir.0,
             &self.endpoints,
             &self.now,
-            self.microsoft,
+            &self.service,
         ));
         use_split_library(&mut self.harness, None);
         self.settle();

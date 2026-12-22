@@ -29,7 +29,7 @@ pub(super) struct ProviderPicker {
 impl ProviderPicker {
     fn index(&self) -> usize {
         match self.chosen {
-            None => 0,
+            None | Some(Provider::ICloud) => 0,
             Some(Provider::Google) => 1,
             Some(Provider::Microsoft) => 2,
         }

@@ -2,6 +2,7 @@
 //! `in:`/`is:`/`label:`, Gmail categories, and people from local mail, at most five, mixed and
 //! ordered by how much of the text each completes.
 
+use exo_auth::Provider;
 use std::sync::LazyLock;
 
 use exo_commands::command_score;
@@ -95,7 +96,7 @@ pub(crate) struct LabelChoice {
 
 /// The labels `in:` suggests: Exo's own lists, then the account's labels and (on Gmail)
 /// categories, by the names the app gives them.
-pub(crate) fn label_choices(labels: &[Label], outlook: bool) -> Vec<LabelChoice> {
+pub(crate) fn label_choices(labels: &[Label], provider: Provider) -> Vec<LabelChoice> {
     let choice = |slug: &str, name: &str| LabelChoice {
         slug: slug.into(),
         name: name.into(),
@@ -106,7 +107,7 @@ pub(crate) fn label_choices(labels: &[Label], outlook: bool) -> Vec<LabelChoice>
         choice("scheduled", "Scheduled"),
         choice("reminders", "Reminders"),
     ];
-    if !outlook {
+    if !provider.has_folders() {
         choices.push(choice("muted", "Muted"));
     }
     choices.push(choice("snippets", "Snippets"));
@@ -115,15 +116,15 @@ pub(crate) fn label_choices(labels: &[Label], outlook: bool) -> Vec<LabelChoice>
         let found = match (label.kind, label.id.as_str()) {
             (LabelKind::System, "INBOX") => system("inbox", "Inbox"),
             (LabelKind::System, "SENT") => system("sent", "Sent"),
-            (LabelKind::System, "STARRED") if outlook => system("flagged", "Flagged"),
+            (LabelKind::System, "STARRED") if provider.has_folders() => {
+                system("flagged", "Flagged")
+            }
             (LabelKind::System, "STARRED") => system("starred", "Starred"),
             (LabelKind::System, "UNREAD") => system("unread", "Unread"),
             (LabelKind::System, "DRAFT") => system("draft", "Drafts"),
-            (LabelKind::System, "TRASH") if outlook => system("trash", "Deleted Items"),
-            (LabelKind::System, "TRASH") => system("trash", "Trash"),
-            (LabelKind::System, "SPAM") if outlook => system("spam", "Junk Email"),
-            (LabelKind::System, "SPAM") => system("spam", "Spam"),
-            (LabelKind::System, id) if !outlook && id.starts_with("CATEGORY_") => {
+            (LabelKind::System, "TRASH") => system("trash", crate::lists::trash_name(provider)),
+            (LabelKind::System, "SPAM") => system("spam", crate::lists::spam_name(provider)),
+            (LabelKind::System, id) if !provider.has_folders() && id.starts_with("CATEGORY_") => {
                 Some(LabelChoice {
                     slug: exo_store::label_slug(id),
                     name: id.to_owned(),
@@ -131,7 +132,7 @@ pub(crate) fn label_choices(labels: &[Label], outlook: bool) -> Vec<LabelChoice>
             }
             (LabelKind::System, _) => None,
             (LabelKind::User, _)
-                if !(outlook && label.name.starts_with("Deleted Items/"))
+                if !(provider.has_folders() && label.name.starts_with("Deleted Items/"))
                     && crate::lists::user_labels(std::slice::from_ref(label))
                         .next()
                         .is_some() =>
@@ -205,7 +206,7 @@ pub(crate) fn suggest(
     raw: &str,
     labels: &[LabelChoice],
     contacts: &[Vec<(String, Option<String>)>],
-    outlook: bool,
+    provider: Provider,
 ) -> Vec<Suggestion> {
     let Some((kind, value, field)) = last_word(raw) else {
         return Vec::new();
@@ -219,7 +220,7 @@ pub(crate) fn suggest(
     } else {
         Vec::new()
     };
-    let syntax = syntax_suggestions(kind, &field, &value, labels, !people.is_empty(), outlook);
+    let syntax = syntax_suggestions(kind, &field, &value, labels, !people.is_empty(), provider);
     let mut merged: Vec<Suggestion> = match (syntax.is_empty(), people.is_empty()) {
         (false, false) if people.len() >= 3 => syntax
             .into_iter()
@@ -252,16 +253,16 @@ fn syntax_suggestions(
     value: &str,
     labels: &[LabelChoice],
     has_people: bool,
-    outlook: bool,
+    provider: Provider,
 ) -> Vec<Suggestion> {
     let mut found = match kind {
-        TokenKind::Label => label_suggestions(field, value, labels, outlook),
-        TokenKind::Category if !outlook => category_suggestions(field, value),
+        TokenKind::Label => label_suggestions(field, value, labels, provider),
+        TokenKind::Category if !provider.has_folders() => category_suggestions(field, value),
         TokenKind::Text => {
             let lower = value.to_lowercase();
             let keyword = COMMON_KEYWORDS
                 .iter()
-                .chain(if outlook {
+                .chain(if provider.has_folders() {
                     &[][..]
                 } else {
                     &GMAIL_KEYWORDS[..]
@@ -276,7 +277,7 @@ fn syntax_suggestions(
                     vec![Suggestion::new(Kind::Operator, replacement, value)]
                 }
                 _ if !value.is_empty() && !has_people => {
-                    label_suggestions("in", value, labels, outlook)
+                    label_suggestions("in", value, labels, provider)
                 }
                 _ => Vec::new(),
             }
@@ -293,7 +294,7 @@ fn label_suggestions(
     field: &str,
     value: &str,
     labels: &[LabelChoice],
-    outlook: bool,
+    provider: Provider,
 ) -> Vec<Suggestion> {
     const PRIORITY: [(&str, i32); 10] = [
         ("sent", 100),
@@ -313,12 +314,12 @@ fn label_suggestions(
     for label in labels {
         if wanted.is_empty() || label.slug.contains(&wanted) {
             items.push((
-                label_item(field, value, &label.slug, &original, outlook),
+                label_item(field, value, &label.slug, &original, provider),
                 label.slug.clone(),
             ));
         } else if label.name.to_lowercase().contains(&wanted) {
             items.push((
-                label_item(field, value, &label.name, &original, outlook),
+                label_item(field, value, &label.name, &original, provider),
                 label.slug.clone(),
             ));
         }
@@ -328,7 +329,7 @@ fn label_suggestions(
             && !items.iter().any(|(_, slug)| slug == extra)
         {
             items.push((
-                label_item(field, value, extra, &original, outlook),
+                label_item(field, value, extra, &original, provider),
                 extra.to_owned(),
             ));
         }
@@ -361,7 +362,13 @@ fn label_suggestions(
 
 /// A label suggestion, with a name that has spaces or punctuation in quotes, and
 /// `in:category_…` as `category:…` on Gmail.
-fn label_item(field: &str, value: &str, name: &str, original: &str, outlook: bool) -> Suggestion {
+fn label_item(
+    field: &str,
+    value: &str,
+    name: &str,
+    original: &str,
+    provider: Provider,
+) -> Suggestion {
     let name = if name
         .chars()
         .any(|c| "!(){}-".contains(c) || c.is_whitespace())
@@ -376,7 +383,7 @@ fn label_item(field: &str, value: &str, name: &str, original: &str, outlook: boo
     } else {
         &value[..value.find(trimmed).unwrap_or_default()]
     };
-    if !outlook
+    if !provider.has_folders()
         && field == "in"
         && let Some(category) = name
             .strip_prefix("category_")
@@ -549,22 +556,22 @@ mod tests {
             "newsletter@freightsignals.com".to_owned(),
             Some("Freight Signals".to_owned()),
         )]];
-        let suggestions = suggest("fr", &labels(), &freight, false);
+        let suggestions = suggest("fr", &labels(), &freight, Provider::Google);
         assert_eq!(
             replacements(&suggestions),
             ["from:", "newsletter@freightsignals.com"]
         );
         assert_eq!(suggestions[0].kind, Kind::Operator);
         assert_eq!(
-            replacements(&suggest("att", &labels(), &[vec![]], false)),
+            replacements(&suggest("att", &labels(), &[vec![]], Provider::Google)),
             ["has:attachment"]
         );
         assert!(
-            suggest("category:soc", &labels(), &[], true).is_empty(),
+            suggest("category:soc", &labels(), &[], Provider::Microsoft).is_empty(),
             "Outlook hides Gmail categories"
         );
         assert!(
-            suggest("rfc", &labels(), &[vec![]], true).is_empty(),
+            suggest("rfc", &labels(), &[vec![]], Provider::Microsoft).is_empty(),
             "Outlook hides Gmail-only operators"
         );
     }
@@ -575,7 +582,7 @@ mod tests {
             "ana@letters.anaruiz.com".to_owned(),
             Some("Ana Ruiz".to_owned()),
         )]];
-        let by_address = suggest("an", &labels(), &ana, false);
+        let by_address = suggest("an", &labels(), &ana, Provider::Google);
         assert_eq!(replacements(&by_address), ["ana@letters.anaruiz.com"]);
         assert!(matches!(
             &by_address[0].kind,
@@ -586,7 +593,7 @@ mod tests {
             "ruiz",
             &labels(),
             &[ana[0].clone(); 1][..words.len()],
-            false,
+            Provider::Google,
         );
         assert_eq!(replacements(&by_name), ["Ana Ruiz"]);
         assert!(matches!(
@@ -595,7 +602,7 @@ mod tests {
         ));
         assert_eq!(contact_words("budget from:ana ruiz"), ["ana ruiz", "ruiz"]);
         assert_eq!(
-            replacements(&suggest("me", &labels(), &[vec![]], false)),
+            replacements(&suggest("me", &labels(), &[vec![]], Provider::Google)),
             ["me"]
         );
     }
@@ -603,29 +610,29 @@ mod tests {
     #[test]
     fn labels_follow_in_is_and_label() {
         assert_eq!(
-            replacements(&suggest("in:se", &labels(), &[], false)),
+            replacements(&suggest("in:se", &labels(), &[], Provider::Google)),
             ["in:sent"]
         );
-        let all = suggest("in:", &labels(), &[], false);
+        let all = suggest("in:", &labels(), &[], Provider::Google);
         assert_eq!(all.len(), 5);
         assert_eq!(all[0].replacement, "in:sent", "priority breaks score ties");
         assert_eq!(
-            replacements(&suggest("is:unr", &labels(), &[], false)),
+            replacements(&suggest("is:unr", &labels(), &[], Provider::Google)),
             ["is:unread"]
         );
         // A word nobody answers to suggests labels instead.
         assert_eq!(
-            replacements(&suggest("fam", &labels(), &[vec![]], false)),
+            replacements(&suggest("fam", &labels(), &[vec![]], Provider::Google)),
             ["in:family"]
         );
-        assert!(suggest("filename:pd", &labels(), &[], false).is_empty());
+        assert!(suggest("filename:pd", &labels(), &[], Provider::Google).is_empty());
     }
 
     #[test]
     fn in_suggests_exos_own_lists() {
-        let choices = label_choices(&[], false);
+        let choices = label_choices(&[], Provider::Google);
         let suggested = |typed: &str| {
-            replacements(&suggest(typed, &choices, &[], false))
+            replacements(&suggest(typed, &choices, &[], Provider::Google))
                 .into_iter()
                 .map(str::to_owned)
                 .collect::<Vec<_>>()
@@ -651,8 +658,8 @@ mod tests {
             background_color: None,
             hidden: false,
         };
-        let with_read = label_choices(&[read_label], false);
-        let read_suggestions = suggest("in:rea", &with_read, &[], false);
+        let with_read = label_choices(&[read_label], Provider::Google);
+        let read_suggestions = suggest("in:rea", &with_read, &[], Provider::Google);
         let read_hits: Vec<_> = replacements(&read_suggestions)
             .into_iter()
             .filter(|s| *s == "in:read")

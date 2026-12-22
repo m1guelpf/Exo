@@ -3,6 +3,7 @@
 //! doesn't have are left out, as in the shortcuts sheet.
 
 use egui::{Painter, Rect, pos2};
+use exo_auth::Provider;
 use exo_ui::{Family, Font, KeycapColors, Keycaps, TextStyle};
 
 /// The header: 16px/24px.
@@ -74,6 +75,8 @@ const OUTLOOK_FLAG: Line = Line::Shortcut("Flag", "S");
 const OUTLOOK_DELETE: Line = Line::Shortcut("Delete", "#");
 const OUTLOOK_JUNK: Line = Line::Shortcut("Mark as Junk Email", "!");
 const OUTLOOK_GO_JUNK: Line = Line::Shortcut("Junk Email", "G then !");
+const ICLOUD_JUNK: Line = Line::Shortcut("Mark as Junk", "!");
+const ICLOUD_GO_JUNK: Line = Line::Shortcut("Junk", "G then !");
 const OUTLOOK_GO_DELETED: Line = Line::Shortcut("Deleted Items", "G then #");
 
 /// Which panel.
@@ -84,15 +87,15 @@ pub enum Panel {
     MultiSelect {
         /// A select-all reaching rows not loaded, or over 50 rows.
         select_all: bool,
-        /// Whether the account is Outlook / Microsoft.
-        outlook: bool,
+        /// Which provider's wording to use.
+        provider: Provider,
     },
     /// A `g` sequence is pending.
     GoTo {
         /// Whether the unified inbox is on (`unifiedInbox`).
         unified: bool,
-        /// Whether the account is Outlook / Microsoft.
-        outlook: bool,
+        /// Which provider's wording to use.
+        provider: Provider,
     },
 }
 
@@ -102,34 +105,44 @@ pub fn show(painter: &Painter, pane: Rect, rem: f32, panel: Panel) {
     let (title, lines): (&str, Vec<&Line>) = match panel {
         Panel::MultiSelect {
             select_all,
-            outlook,
+            provider,
         } => (
             "Shortcuts",
             MULTI_SELECT
                 .iter()
                 .filter_map(|line| match line {
                     Line::Shortcut(name, _) if select_all && LOADED_ONLY.contains(name) => None,
-                    Line::Shortcut("Star", _) if outlook => Some(&OUTLOOK_FLAG),
-                    Line::Shortcut("Trash", _) if outlook => Some(&OUTLOOK_DELETE),
-                    Line::Shortcut("Mark as Spam", _) if outlook => Some(&OUTLOOK_JUNK),
+                    Line::Shortcut("Star", _) if provider.has_folders() => Some(&OUTLOOK_FLAG),
+                    Line::Shortcut("Trash", _) if provider.has_folders() => Some(&OUTLOOK_DELETE),
+                    Line::Shortcut("Mark as Spam", _) => match provider {
+                        Provider::Google => Some(line),
+                        Provider::Microsoft => Some(&OUTLOOK_JUNK),
+                        Provider::ICloud => Some(&ICLOUD_JUNK),
+                    },
                     Line::Shortcut(
                         "Mute" | "Add or Remove Label" | "Remove from Label" | "Remove All Labels",
                         _,
-                    ) if outlook => None,
+                    ) if provider.has_folders() => None,
                     line => Some(line),
                 })
                 .collect(),
         ),
-        Panel::GoTo { unified, outlook } => (
+        Panel::GoTo { unified, provider } => (
             "Go to…",
             GO_TO
                 .iter()
                 .filter_map(|line| match line {
                     Line::Shortcut("Other", _) if unified => None,
                     Line::Shortcut("Important", _) if unified => Some(&UNIFIED_INBOX),
-                    Line::Shortcut("Starred" | "Muted", _) if outlook => None,
-                    Line::Shortcut("Spam", _) if outlook => Some(&OUTLOOK_GO_JUNK),
-                    Line::Shortcut("Trash", _) if outlook => Some(&OUTLOOK_GO_DELETED),
+                    Line::Shortcut("Starred" | "Muted", _) if provider.has_folders() => None,
+                    Line::Shortcut("Spam", _) => match provider {
+                        Provider::Google => Some(line),
+                        Provider::Microsoft => Some(&OUTLOOK_GO_JUNK),
+                        Provider::ICloud => Some(&ICLOUD_GO_JUNK),
+                    },
+                    Line::Shortcut("Trash", _) if provider == Provider::Microsoft => {
+                        Some(&OUTLOOK_GO_DELETED)
+                    }
                     line => Some(line),
                 })
                 .collect(),

@@ -16,6 +16,13 @@ const MOCK_CLIENT_ID: &str = "exo-dev.apps.googleusercontent.com";
 const MOCK_CLIENT_SECRET: &str = "GOCSPX-mock-servers";
 const MOCK_MICROSOFT_CLIENT_ID: &str = "exo-dev-microsoft";
 
+/// Where mock-servers at `origin` has iCloud Mail: the two ports after its own, on this machine.
+fn mock_icloud(origin: &url::Url) -> icloud::Endpoints {
+    let port = origin.port_or_known_default().unwrap_or_default();
+    let at = |offset| std::net::SocketAddr::from(([127, 0, 0, 1], port.saturating_add(offset)));
+    icloud::Endpoints::mock(at(1), at(2))
+}
+
 fn main() -> anyhow::Result<()> {
     // This goes first. An update's helper runs here and exits, and a relaunch's update flags
     // come off.
@@ -175,7 +182,8 @@ fn main() -> anyhow::Result<()> {
                         .with_microsoft(exo_auth::MicrosoftClient::new(
                             MOCK_MICROSOFT_CLIENT_ID,
                             outlook::Endpoints::mock(&origin),
-                        ));
+                        ))
+                        .with_icloud(mock_icloud(&origin));
                         Auth::open(client, &state, MemorySecrets::default())
                     }),
                     None => Box::new(move || {

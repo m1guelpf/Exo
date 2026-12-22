@@ -141,8 +141,14 @@ impl crate::Mail {
         }
     }
 
-    /// Opens `form`, asking first if the open one would lose something.
+    /// Opens `form`, asking first if the open one would lose something. With no calendar to save
+    /// a new event on, opens Calendar Settings, where one is added.
     pub(super) fn calendar_open_form(&mut self, form: EventForm) {
+        let accounts = &self.account.settings().calendar_accounts;
+        if form.mode == Mode::Create && self.own_calendars().is_none() && accounts.is_empty() {
+            self.calendar_run(super::Action::OpenSettings);
+            return;
+        }
         self.calendar.details = None;
         if self
             .calendar

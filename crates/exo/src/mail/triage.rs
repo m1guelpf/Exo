@@ -51,7 +51,7 @@ impl Mail {
                 &self.list,
                 &self.snapshot.labels,
                 settings.splits(),
-                self.account.is_outlook(),
+                self.account.provider(),
             )
             .to_owned(),
             // While Tab is held, the tab it has reached.
@@ -193,7 +193,7 @@ impl Mail {
             direction,
         }));
         let text = text.unwrap_or_else(|| {
-            triage_copy::toast(&mutation, &self.snapshot.labels, self.account.is_outlook())
+            triage_copy::toast(&mutation, &self.snapshot.labels, self.account.provider())
         });
         self.commands
             .toast(Toast::new(text).undo(Action::Undo(token)));
@@ -312,7 +312,7 @@ impl Mail {
             match event {
                 Event::Failed { mutation, undo } => {
                     if let Some(text) =
-                        triage_copy::failure(&mutation, undo, self.account.is_outlook())
+                        triage_copy::failure(&mutation, undo, self.account.provider())
                     {
                         self.commands.toast(Toast::new(text).kind(ToastKind::Error));
                     }

@@ -7,6 +7,7 @@
 //! own labels.
 
 pub(crate) mod gmail;
+pub(crate) mod icloud;
 pub(crate) mod outlook;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};

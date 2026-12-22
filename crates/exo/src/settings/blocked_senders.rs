@@ -3,6 +3,7 @@
 //! Gmail filter its block made. What the filter trashed stays in Trash.
 
 use egui::{Context, CornerRadius, Rect, Sense, Ui, pos2};
+use exo_auth::Provider;
 use exo_commands::{Command, Commands, Region};
 use exo_ui::{
     Alert, Dialog, Family, Font, TextStyle, dialog_highlight, paint_dialog_footer, palette,
@@ -154,9 +155,9 @@ pub fn show(
     open: bool,
     state: &State,
     senders: &[&str],
-    outlook: bool,
+    provider: Provider,
 ) -> exo_ui::DialogResponse<Option<Event>> {
-    let subheader = subheader(senders, outlook);
+    let subheader = subheader(senders, provider);
     let lines = TEXT.wrap(ctx, subheader, exo_ui::DIALOG_WIDTH - 64.0).len();
     let list_top = SUBHEADER_TOP + lines as f32 * TEXT.line_height + LIST_GAP;
     // With no list, the footer sits 19px under the subheader.
@@ -188,10 +189,10 @@ pub fn show(
 }
 
 /// `There are no blocked senders.`, or what blocking does.
-fn subheader(senders: &[&str], outlook: bool) -> &'static str {
+fn subheader(senders: &[&str], provider: Provider) -> &'static str {
     if senders.is_empty() {
         "There are no blocked senders."
-    } else if outlook {
+    } else if provider == Provider::Microsoft {
         "All mail from the senders below will be moved to Deleted Items. Messages in Deleted Items for more than 30 days will usually be permanently deleted."
     } else {
         "All mail from the senders below will be moved to Trash. Messages in Trash for more than 30 days will be deleted automatically."

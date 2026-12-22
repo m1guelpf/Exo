@@ -15,6 +15,9 @@ use super::recurrence::Recurrence;
 /// Prefix used in canonical account keys for Microsoft accounts (`"microsoft {email}"`).
 pub(crate) const MICROSOFT_KEY_PREFIX: &str = "microsoft ";
 
+/// Prefix used in canonical account keys for iCloud Mail accounts (`"icloud {email}"`).
+pub(crate) const ICLOUD_KEY_PREFIX: &str = "icloud ";
+
 /// Calendar service backing an account or calendar.
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
@@ -49,13 +52,21 @@ impl CalendarProviderKind {
         }
     }
 
-    /// Splits a canonical account key into `(provider, display_email)`.
+    /// Splits a canonical account key into `(provider, display_email)`. An iCloud Mail account
+    /// has no calendars of its own, so the provider in its key is the default one.
     #[must_use]
     pub fn parse_account_key(key: &str) -> (Self, &str) {
-        match key.strip_prefix(MICROSOFT_KEY_PREFIX) {
-            Some(email) => (Self::Microsoft, email),
-            None => (Self::Google, key),
+        if let Some(email) = key.strip_prefix(MICROSOFT_KEY_PREFIX) {
+            return (Self::Microsoft, email);
         }
+        let email = key.strip_prefix(ICLOUD_KEY_PREFIX).unwrap_or(key);
+        (Self::default(), email)
+    }
+
+    /// Whether the mail account with this canonical key has calendars of its own.
+    #[must_use]
+    pub fn has_calendars(key: &str) -> bool {
+        !key.starts_with(ICLOUD_KEY_PREFIX)
     }
 }
 

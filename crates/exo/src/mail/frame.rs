@@ -359,7 +359,7 @@ impl Mail {
             self.snapshot.connection.is_online(),
             bulk::status(&bulk_actions),
             self.account.sync_progress(),
-            self.account.is_outlook(),
+            self.account.provider(),
             now,
         );
         self.footer.paint(ui, pane, rem, self.footer_line.clone());

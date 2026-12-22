@@ -146,8 +146,8 @@ impl Mail {
     /// list can't be acted on in bulk, says why it can't be done. Where the list can't but every
     /// row is loaded, the triage is left to act row by row. Returns whether it took the triage.
     pub(crate) fn bulk_instead(&mut self, ids: &[String], mutation: &Mutation) -> bool {
-        let outlook = self.account.is_outlook();
-        let Some(name) = crate::triage_copy::bulk_name(mutation, outlook) else {
+        let provider = self.account.provider();
+        let Some(name) = crate::triage_copy::bulk_name(mutation, provider) else {
             return false;
         };
         if self.thread.is_some() || !self.inbox.is_selecting() || self.inbox.selection() != ids {
@@ -194,7 +194,7 @@ impl Mail {
             &self.list,
             &self.snapshot.labels,
             self.account.settings().splits(),
-            outlook,
+            provider,
         );
         let request = Request {
             name,
@@ -407,8 +407,8 @@ impl Mail {
             })
             .map(|thread| thread.id.clone())
             .collect();
-        let outlook = self.account.is_outlook();
-        let query = state.display_query(&before.to_zoned(self.now.time_zone().clone()), outlook);
+        let provider = self.account.provider();
+        let query = state.display_query(&before.to_zoned(self.now.time_zone().clone()), provider);
         let request = Request {
             name: GET_ME_TO_ZERO,
             query: Some(query),
@@ -437,7 +437,7 @@ impl Mail {
                     &self.list,
                     &self.snapshot.labels,
                     self.account.settings().splits(),
-                    outlook,
+                    provider,
                 ),
             },
         );
@@ -461,7 +461,7 @@ impl Mail {
             None => return,
             Some(Shown::GetMeToZero(state)) => {
                 let response =
-                    get_me_to_zero::show(ctx, area, open, state, self.account.is_outlook());
+                    get_me_to_zero::show(ctx, area, open, state, self.account.provider());
                 (
                     response.inner.map(|event| event.map(Action::GetMeToZero)),
                     response.close,

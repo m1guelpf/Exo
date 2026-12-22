@@ -19,6 +19,7 @@ const TITLE: &str = "Almost there…";
 const GOOGLE_TEXT: &str = "It looks like you've been signed out of Google. Please sign in again.";
 const MICROSOFT_TEXT: &str =
     "It looks like you've been signed out of Microsoft. Please sign in again.";
+const ICLOUD_TEXT: &str = "It looks like you've been signed out of iCloud. Please sign in again.";
 const ACTION: &str = "Sign In";
 
 /// The screen for an account whose grant its provider refused.
@@ -63,7 +64,8 @@ impl SignedOut {
         &self.email
     }
 
-    /// The signed-out account's key (`email` for Google, `microsoft {email}` for Microsoft).
+    /// The signed-out account's key (`email` for Google, `microsoft {email}` for Microsoft, `icloud
+    /// {email}` for iCloud).
     pub(crate) fn key(&self) -> &str {
         &self.key
     }
@@ -95,6 +97,7 @@ impl SignedOut {
         let text = match self.provider {
             exo_auth::Provider::Google => GOOGLE_TEXT,
             exo_auth::Provider::Microsoft => MICROSOFT_TEXT,
+            exo_auth::Provider::ICloud => ICLOUD_TEXT,
         };
         let clicked = teardown::paint(
             ui,

@@ -1,6 +1,6 @@
 //! Renders Exo offscreen at 2× and saves a PNG, the same each run, for screenshot comparisons.
 //!
-//! usage: cargo run -p exo --example shot -- <out.png> [width height] [--keys KEYS] [--hover X,Y] [--theme snow|carbon|auto] [--outlook] [--settings FILE] [--device-settings FILE] [--pdf FILE]
+//! usage: cargo run -p exo --example shot -- <out.png> [width height] [--keys KEYS] [--hover X,Y] [--theme snow|carbon|auto] [--outlook | --icloud] [--settings FILE] [--device-settings FILE] [--pdf FILE]
 //!        [--signed-out [--sign-in-error | --no-client] | --revoked] [--accounts LIST] [--calendar-accounts LIST] [--photo] [--contact-photos] [--eml FILE]...
 //!        [--connection offline|auth|gmail|throttled|disabled] [--fault JSON]...
 //!        [--teardown corrupt|full|locked|error] [--vacation JSON] [--calendar-event JSON]...
@@ -42,6 +42,8 @@
 //!
 //! `--updates` gives Exo an updater whose checks never hear back, for ⌘K's `Check for Updates`:
 //! `--keys "Meta+k type:check%20for%20updates Enter"` shows `Checking for updates…`.
+//!
+//! `--icloud` serves the mailbox as iCloud Mail, and `--outlook` as Outlook.
 //!
 //! `--signed-out` starts on the sign-in screen, with no account on the device. Its sign-in never
 //! hears back from the browser, so `--keys Enter` shows the spinner. With `--sign-in-error` the
@@ -91,6 +93,8 @@ struct Options {
     hover: Option<Pos2>,
     theme: Option<exo_store::Theme>,
     outlook: bool,
+    /// The mailbox as iCloud Mail.
+    icloud: bool,
     signed_out: bool,
     sign_in_error: bool,
     no_client: bool,
@@ -225,6 +229,7 @@ fn options() -> anyhow::Result<Options> {
         hover: None,
         theme: None,
         outlook: false,
+        icloud: false,
         signed_out: false,
         sign_in_error: false,
         no_client: false,
@@ -263,6 +268,7 @@ fn options() -> anyhow::Result<Options> {
                 });
             }
             "--outlook" => options.outlook = true,
+            "--icloud" => options.icloud = true,
             "--signed-out" => options.signed_out = true,
             "--sign-in-error" => options.sign_in_error = true,
             "--no-client" => options.no_client = true,
@@ -412,12 +418,16 @@ fn settle(harness: &mut egui_kittest::Harness<'_, exo::App>) -> usize {
 }
 
 /// A client for the mock's OAuth endpoints, which accept any client.
-fn mock_client(server: &mock_servers::MockServer) -> ClientConfig {
+fn mock_client(
+    server: &mock_servers::MockServer,
+    mail: &mock_servers::ICloudServer,
+) -> ClientConfig {
     ClientConfig::new(
         "exo-shot.apps.googleusercontent.com",
         "GOCSPX-shot",
         server.endpoints(),
     )
+    .with_icloud(mail.endpoints())
 }
 
 /// Signs the mock's account in once, approving in a scripted browser, so the next launch lists
@@ -425,9 +435,10 @@ fn mock_client(server: &mock_servers::MockServer) -> ClientConfig {
 fn sign_in_once(
     runtime: &tokio::runtime::Runtime,
     server: &mock_servers::MockServer,
+    mail: &mock_servers::ICloudServer,
     state: &std::path::Path,
 ) -> anyhow::Result<()> {
-    let auth = Auth::open(mock_client(server), state, MemorySecrets::default())?;
+    let auth = Auth::open(mock_client(server, mail), state, MemorySecrets::default())?;
     sign_in_as(runtime, &auth, None)
 }
 
@@ -518,6 +529,10 @@ fn main() -> anyhow::Result<()> {
     // The mock serves from this runtime, and the account runs on its own.
     let runtime = tokio::runtime::Runtime::new()?;
     let mut server = runtime.block_on(mock_servers::MockServer::start(config))?;
+    let mail = runtime.block_on(mock_servers::ICloudServer::start(
+        &mock_servers::Config::default(),
+        mock_servers::Extensions::All,
+    ))?;
     let client = gmail::Client::new(
         server.endpoints(),
         gmail::StaticToken(mock_servers::DEV_ACCESS_TOKEN.into()),
@@ -546,7 +561,14 @@ fn main() -> anyhow::Result<()> {
         .port();
     endpoints.oauth.token = format!("http://127.0.0.1:{port}/token").parse()?;
     let sign_in_gone = Arc::new(AtomicBool::new(false));
-    let credentials = if options.outlook {
+    let password = Arc::new(icloud::StaticPassword(mock_servers::ICLOUD_PASSWORD.into()));
+    let credentials = if options.icloud {
+        Credentials::ICloud {
+            email,
+            endpoints: mail.endpoints(),
+            passwords: password.clone(),
+        }
+    } else if options.outlook {
         Credentials::Outlook {
             email,
             tokens: Arc::new(Refreshing {
@@ -581,7 +603,13 @@ fn main() -> anyhow::Result<()> {
             Some(file) => Some(serde_json::from_str(&std::fs::read_to_string(file)?)?),
             None => None,
         };
-        let remote = if options.outlook {
+        let remote = if options.icloud {
+            exo_store::Remote::ICloud {
+                endpoints: mail.endpoints(),
+                email: credentials.email().to_owned(),
+                passwords: password,
+            }
+        } else if options.outlook {
             exo_store::Remote::Outlook {
                 endpoints: outlook::Endpoints::mock(&server.endpoints().gmail),
                 tokens: Arc::new(outlook::StaticToken(mock_servers::DEV_ACCESS_TOKEN.into())),
@@ -607,9 +635,9 @@ fn main() -> anyhow::Result<()> {
     {
         let state = stores.join("auth");
         if options.revoked {
-            sign_in_once(&runtime, &server, &state)?;
+            sign_in_once(&runtime, &server, &mail, &state)?;
         }
-        let client = mock_client(&server);
+        let client = mock_client(&server, &mail);
         let secrets = Arc::new(MemorySecrets::default());
         if let Some(list) = &options.accounts {
             let auth = Auth::open(client.clone(), &state, secrets.clone())?;

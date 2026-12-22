@@ -1,6 +1,7 @@
 //! A draft open in compose: its record, its editor, the form's state, and when it counts as
 //! empty.
 
+use exo_auth::Provider;
 use exo_editor::Editor;
 use exo_store::{Address, Alias, DraftAction, DraftRecord, Snippet, StoredDraft};
 
@@ -227,7 +228,7 @@ pub(crate) struct BodyState {
     pub signature_on_replies: bool,
     /// Whether this draft belongs to an Outlook account (uses `local_signature` instead of Gmail
     /// `sendAs` aliases).
-    pub outlook: bool,
+    pub provider: Provider,
     /// The Outlook account's locally edited signature HTML, if set.
     pub local_signature: Option<String>,
     /// The address book the body's names were last taken from (the address of the book's `Arc`,
@@ -245,7 +246,7 @@ impl Default for BodyState {
             scroll: super::form::BodyScroll::default(),
             date: None,
             signature_on_replies: true,
-            outlook: false,
+            provider: Provider::Google,
             local_signature: None,
             names_from: None,
             people_source: None,

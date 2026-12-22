@@ -399,6 +399,7 @@ fn passes(error: &exo_store::Error) -> bool {
         | exo_store::Error::Unauthorized(_) => true,
         exo_store::Error::Gmail(error) => error.status().is_none_or(|status| status >= 500),
         exo_store::Error::Outlook(error) => error.status().is_none_or(|status| status >= 500),
+        exo_store::Error::ICloud(error) => error.is_network(),
         _ => false,
     }
 }

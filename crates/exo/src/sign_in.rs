@@ -147,7 +147,8 @@ impl SignIn {
         self.start_provider(exo_auth::Provider::Microsoft, ctx, hint)
     }
 
-    /// Starts signing an account in with `provider`, abandoning any attempt in flight.
+    /// Starts signing an account in with `provider`'s consent page, abandoning any attempt in
+    /// flight. iCloud has none ([`SignIn::start_icloud`]).
     ///
     /// # Errors
     /// When the account list can't be opened, or when `provider` is Google and no Google client is
@@ -183,12 +184,48 @@ impl SignIn {
                     auth.sign_in_microsoft(hint.as_deref(), |url| browser(url))
                         .await
                 }
+                // It has no consent page to come back from.
+                exo_auth::Provider::ICloud => Err(exo_auth::Error::AccessDenied),
             };
             let _ = sender.send(result);
             ctx.request_repaint();
         });
         self.attempt = Some(Attempt { task, outcome });
         Ok(())
+    }
+
+    /// Starts signing the iCloud Mail account `email` in with `password`, an app-specific one,
+    /// abandoning any attempt in flight. `ctx` repaints when it's over.
+    ///
+    /// # Errors
+    /// When the account list can't be opened (see [`SignIn::auth`]).
+    pub fn start_icloud(
+        &mut self,
+        ctx: &egui::Context,
+        email: &str,
+        password: &str,
+    ) -> Result<(), exo_auth::Error> {
+        let auth = self.auth()?.clone();
+        let (ctx, email, password) = (ctx.clone(), email.to_owned(), password.to_owned());
+        let (sender, outcome) = oneshot::channel();
+        let task = self.runtime.spawn(async move {
+            let _ = sender.send(auth.sign_in_icloud(&email, &password).await);
+            ctx.request_repaint();
+        });
+        self.attempt = Some(Attempt { task, outcome });
+        Ok(())
+    }
+
+    /// Abandons the attempt in flight, if there is one.
+    pub(crate) fn abandon(&mut self) {
+        self.attempt = None;
+    }
+
+    /// Opens a page of a provider's in the browser consent shows in.
+    pub(crate) fn browse(&self, url: &Url) {
+        if let Err(error) = (self.browser)(url) {
+            log::warn!("opening a sign-in help page: {error}");
+        }
     }
 
     /// The outcome of the attempt in flight, once it has one.
@@ -213,9 +250,10 @@ impl SignIn {
     /// # Errors
     /// When the account list can't be opened, or the store read.
     pub(crate) fn unsent(&mut self, key: &str) -> Result<exo_store::Unsent, MailError> {
-        let provider = {
+        let (provider, email) = {
             self.auth()?;
-            self.listed(key).provider
+            let account = self.listed(key);
+            (account.provider, account.email)
         };
         let auth = self.auth()?;
         // Counting makes no call to the provider, so the store's client is never used.
@@ -227,6 +265,11 @@ impl SignIn {
             exo_auth::Provider::Microsoft => exo_store::Remote::outlook(
                 auth.microsoft_endpoints().clone(),
                 outlook::StaticToken(String::new()),
+            ),
+            exo_auth::Provider::ICloud => exo_store::Remote::icloud(
+                auth.icloud_endpoints().clone(),
+                &email,
+                icloud::StaticPassword(String::new()),
             ),
         };
         let stores = self.stores.clone();

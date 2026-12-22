@@ -192,8 +192,12 @@ pub(crate) fn register(commands: &mut Commands<commands::Action>, state: &OutOfO
 }
 
 impl Mail {
-    /// The polls that are due, and the nudge. Call each frame before drawing.
+    /// The polls that are due, and the nudge, for a provider that can reply by itself. Call each
+    /// frame before drawing.
     pub(crate) fn out_of_office_frame(&mut self, ctx: &Context) {
+        if !self.account.provider().has_rules() {
+            return;
+        }
         let time = ctx.input(|input| input.time);
         if self
             .out_of_office

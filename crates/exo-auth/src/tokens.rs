@@ -14,7 +14,8 @@ const MARGIN: SignedDuration = SignedDuration::from_mins(5);
 
 /// One account's access tokens: a [`gmail::TokenProvider`] for a Google account's Gmail, Calendar
 /// and People clients, and an [`outlook::TokenProvider`] for a Microsoft account's Graph client.
-/// Cheap to clone, and clones share the cached token.
+/// An iCloud account has no access tokens, and this is an [`icloud::PasswordProvider`] with its
+/// app-specific password. Cheap to clone, and clones share the cached token.
 ///
 /// The token is cached until five minutes before it expires, then refreshed on the next request.
 /// Concurrent requests wait for one refresh. A refresh that comes back with a new refresh token
@@ -49,6 +50,8 @@ pub(crate) enum Refresher {
         identity: IdentityClient,
         scopes: &'static [&'static str],
     },
+    /// Nobody: iCloud takes the grant, an app-specific password, as it is.
+    ICloud,
 }
 
 /// A refresh's answer.
@@ -99,12 +102,18 @@ impl Refresher {
                 }
                 Err(error) => Err(Refused::Other(error.into())),
             },
+            Self::ICloud => Ok(Minted {
+                access_token: grant.to_owned(),
+                expires_in: u64::MAX,
+                refresh_token: None,
+            }),
         }
     }
 }
 
 struct State {
-    /// The refresh token, or `None` once the provider rejected it (or when there never was one).
+    /// The refresh token (or app-specific password), or `None` once the provider rejected it (or
+    /// when there never was one).
     grant: Option<String>,
     access: Option<Access>,
 }
@@ -341,6 +350,22 @@ impl outlook::TokenProvider for Tokens {
     }
 }
 
+impl icloud::PasswordProvider for Tokens {
+    fn password(&self) -> icloud::PasswordFuture<'_> {
+        Box::pin(async move { self.access().await.map_err(Into::into) })
+    }
+
+    /// Only a new app-specific password gets in again, as when a provider revokes a grant.
+    fn refused(&self, password: &str) {
+        let mut state = self.state();
+        if state.grant.as_deref() == Some(password) {
+            log::warn!("iCloud refused an account's app-specific password");
+            state.grant = None;
+            state.access = None;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -360,5 +385,7 @@ mod tests {
         assert!(!access.usable_at(at(4000)));
         // A token shorter-lived than the margin is never reused.
         assert!(!Access::new("ya29.y".into(), issued, 60).usable_at(issued));
+        // An app-specific password's never expires.
+        assert!(Access::new("abcd".into(), issued, u64::MAX).usable_at(at(1 << 32)));
     }
 }

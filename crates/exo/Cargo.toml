@@ -1,6 +1,6 @@
 [package]
 name = "exo"
-description = "Exo, a keyboard-driven Gmail client for macOS."
+description = "Exo, a keyboard-driven Gmail, Outlook and iCloud Mail client for macOS."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -33,6 +33,7 @@ fastframe-update = { workspace = true }
 futures = { workspace = true }
 getrandom = { workspace = true }
 gmail = { workspace = true }
+icloud = { workspace = true }
 icu_segmenter = { workspace = true }
 image = { workspace = true, features = ["jpeg"] }
 jiff = { workspace = true }

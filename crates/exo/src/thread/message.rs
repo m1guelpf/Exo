@@ -2,6 +2,7 @@
 //! Shift-H's full one), body and attachments.
 
 use egui::{Color32, CornerRadius, Rect, Sense, Ui, Vec2, pos2, vec2};
+use exo_auth::Provider;
 use exo_store::{Contact, MessageDetail, ThreadDetail};
 use exo_ui::{
     BoxShadow, Family, Font, IconButton, KeyTooltip, Placement, ShortcutTooltip, TextStyle,
@@ -112,7 +113,7 @@ pub(super) struct State {
     /// The provider can't be reached.
     pub offline: bool,
     /// The account is Outlook/Microsoft.
-    pub outlook: bool,
+    pub provider: Provider,
     /// The header names the sender in full (`showSenderFullNames`).
     pub full_names: bool,
     /// Its reply buttons have labels.
@@ -141,18 +142,18 @@ impl Status {
     }
 
     /// The compact header's text: `Scheduled: ` with the `exact-friendly` date.
-    pub(super) fn title(self, now: &Zoned, outlook: bool) -> String {
+    pub(super) fn title(self, now: &Zoned, provider: Provider) -> String {
         match self {
-            Self::Failed(reason) => failure::information(reason, outlook).title.to_owned(),
+            Self::Failed(reason) => failure::information(reason, provider).title.to_owned(),
             Self::Scheduled(at) => format!("Scheduled: {}", friendly::exact_friendly(at, now)),
             Self::Offline => WHEN_ONLINE.to_owned(),
         }
     }
 
     /// A collapsed row's text (`exact-friendly-omit-time` when scheduled).
-    pub(super) fn collapsed_title(self, now: &Zoned, outlook: bool) -> String {
+    pub(super) fn collapsed_title(self, now: &Zoned, provider: Provider) -> String {
         match self {
-            Self::Failed(reason) => failure::collapsed_title(reason, outlook).to_owned(),
+            Self::Failed(reason) => failure::collapsed_title(reason, provider).to_owned(),
             Self::Scheduled(at) => {
                 format!("Scheduled: {}", friendly::exact_friendly_omit_time(at, now))
             }
@@ -874,7 +875,7 @@ pub(super) fn collapsed(
     // letter-spacing stays inside the right-aligned box.
     let date_left = match Status::of(message, state) {
         Some(status) => {
-            let title = status.collapsed_title(now, state.outlook);
+            let title = status.collapsed_title(now, state.provider);
             let left = right
                 - STATUS
                     .single_line(painter, &title, Color32::PLACEHOLDER, None)
@@ -1141,7 +1142,7 @@ fn compact_header(
             id,
             ink,
             state.full_names,
-            state.outlook,
+            state.provider,
         );
     }
 
@@ -1424,11 +1425,11 @@ fn status_header(
     id: egui::Id,
     ink: &Ink,
     full_names: bool,
-    outlook: bool,
+    provider: Provider,
 ) -> Option<Hit> {
     let painter = ui.painter();
     let (left, line) = (layout.inner.left(), card.top() + PADDING_TOP);
-    let title = status.title(now, outlook);
+    let title = status.title(now, provider);
     let slot = status_slot(ui, layout, card, &title);
     STATUS.paint_line(painter, slot.min, &title, status.ink(), None);
     let recover = ui
@@ -1475,9 +1476,9 @@ pub(super) fn failed_tooltip(
     layout: &Layout,
     card: Rect,
     message: &MessageDetail,
-    outlook: bool,
+    provider: Provider,
 ) -> Option<&'static str> {
-    let info = failure::information(message.failure?, outlook);
+    let info = failure::information(message.failure?, provider);
     let slot = status_slot(ui, layout, card, info.title);
     let tooltip = TextTooltip {
         text: info.description,

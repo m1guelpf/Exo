@@ -2272,6 +2272,7 @@ dependencies = [
  "futures",
  "getrandom 0.3.4",
  "gmail",
+ "icloud",
  "icu_segmenter",
  "image",
  "jiff",
@@ -2315,6 +2316,7 @@ dependencies = [
  "base64 0.22.1",
  "getrandom 0.3.4",
  "gmail",
+ "icloud",
  "jiff",
  "log",
  "mock-servers",
@@ -2398,9 +2400,11 @@ dependencies = [
 name = "exo-store"
 version = "0.2.2"
 dependencies = [
+ "base64 0.22.1",
  "futures",
  "getrandom 0.3.4",
  "gmail",
+ "icloud",
  "jiff",
  "libc",
  "log",
@@ -3542,6 +3546,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "icloud"
+version = "0.2.2"
+dependencies = [
+ "base64 0.22.1",
+ "jiff",
+ "log",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "webpki-roots",
+]
+
+[[package]]
 name = "icu_collator"
 version = "2.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4456,6 +4473,7 @@ dependencies = [
  "env_logger",
  "futures",
  "gmail",
+ "icloud",
  "jiff",
  "log",
  "mail-parser",

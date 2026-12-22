@@ -27,7 +27,7 @@ impl Mail {
             &threads,
             self.inbox.is_exact(),
             &self.list,
-            self.account.is_outlook(),
+            self.account.provider(),
         );
         let items: Vec<desktop::context_menu::MenuItem> =
             entries.iter().map(|entry| entry.item.clone()).collect();
@@ -45,7 +45,7 @@ impl Mail {
             &self.snapshot.labels,
             self.snapshot.muted,
             self.folders.all(),
-            self.account.is_outlook(),
+            self.account.provider(),
         )
     }
 

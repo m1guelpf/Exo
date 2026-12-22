@@ -10,6 +10,7 @@
 use egui::{
     Color32, CornerRadius, Id, Painter, Pos2, Rect, Sense, Ui, Vec2, pos2, text::LayoutJob, vec2,
 };
+use exo_auth::Provider;
 use exo_store::{Label, ListCount, ListId};
 use exo_ui::{
     Behind, BoxShadow, Family, Font, HighlightState, HighlightTarget, KeycapColors, Keycaps,
@@ -105,15 +106,15 @@ impl Line {
 
 /// The system folders in the drawer's order. Scheduled, which has no `g` key, always shows, and so
 /// do Reminders and Snippets. Muted shows on Gmail once mute has been used.
-fn folders(muted: bool, outlook: bool) -> Vec<Line> {
+fn folders(muted: bool, provider: Provider) -> Vec<Line> {
     let folder = |list: ListId, key: Option<&'static str>| Line::Folder {
-        name: lists::name_for(&list, &[], &[], outlook),
+        name: lists::name_for(&list, &[], &[], provider),
         place: Place::List(list),
         key,
     };
     let mut folders = vec![
         folder(ListId::Inbox, Some("I")),
-        folder(ListId::Starred, (!outlook).then_some("S")),
+        folder(ListId::Starred, (!provider.has_folders()).then_some("S")),
         folder(ListId::Drafts, Some("D")),
         folder(ListId::Sent, Some("T")),
         folder(ListId::Done, Some("E")),
@@ -125,7 +126,7 @@ fn folders(muted: bool, outlook: bool) -> Vec<Line> {
             key: Some(";"),
         },
     ];
-    if muted && !outlook {
+    if muted && !provider.has_folders() {
         folders.push(folder(ListId::Muted, Some("M")));
     }
     folders.extend([
@@ -137,8 +138,8 @@ fn folders(muted: bool, outlook: bool) -> Vec<Line> {
 
 /// The drawer's lines: the folders, then the user's labels by name (a leading `[` ignored), nested
 /// ones under their parent, and `Load More` past 100 of them unless `all`.
-pub fn lines(labels: &[Label], muted: bool, all: bool, outlook: bool) -> Vec<Line> {
-    let mut user: Vec<&Label> = lists::listed_labels_for(labels, outlook).collect();
+pub fn lines(labels: &[Label], muted: bool, all: bool, provider: Provider) -> Vec<Line> {
+    let mut user: Vec<&Label> = lists::listed_labels_for(labels, provider).collect();
     user.sort_by(|a, b| {
         crate::mailbox::compare_label_names(
             a.name.trim_start_matches('['),
@@ -150,7 +151,7 @@ pub fn lines(labels: &[Label], muted: bool, all: bool, outlook: bool) -> Vec<Lin
     } else {
         LABELS_SHOWN
     };
-    let mut lines = folders(muted, outlook);
+    let mut lines = folders(muted, provider);
     let mut parent = String::new();
     for label in &user[..shown] {
         let list = ListId::Label(label.id.clone());
@@ -1018,7 +1019,7 @@ mod tests {
             label("L7", "[Exo]/Muted"),
         ];
         assert_eq!(
-            names(&lines(&labels, false, false, false)),
+            names(&lines(&labels, false, false, Provider::Google)),
             [
                 "Inbox",
                 "Starred",
@@ -1039,14 +1040,14 @@ mod tests {
             ]
         );
         assert!(
-            names(&lines(&labels, true, false, false)).contains(&"Muted".to_owned()),
+            names(&lines(&labels, true, false, Provider::Google)).contains(&"Muted".to_owned()),
             "once mute is used"
         );
         let outlook_labels = [
             label("L1", "Deleted Items/Archive"),
             label("L2", "Projects"),
         ];
-        let outlook = lines(&outlook_labels, true, false, true);
+        let outlook = lines(&outlook_labels, true, false, Provider::Microsoft);
         assert_eq!(
             names(&outlook),
             [
@@ -1078,7 +1079,7 @@ mod tests {
         let many: Vec<Label> = (0..120)
             .map(|i| label(&format!("L{i}"), &format!("Label {i}")))
             .collect();
-        let short = lines(&many, false, false, false);
+        let short = lines(&many, false, false, Provider::Google);
         assert_eq!(short.last(), Some(&Line::LoadMore));
         assert_eq!(
             short
@@ -1088,7 +1089,7 @@ mod tests {
             100
         );
         assert_eq!(
-            lines(&many[..105], false, false, false)
+            lines(&many[..105], false, false, Provider::Google)
                 .iter()
                 .filter(|line| matches!(line, Line::Label { .. }))
                 .count(),
@@ -1106,7 +1107,7 @@ mod tests {
     #[test]
     fn opens_on_the_current_view() {
         let labels = [label("L1", "Clients"), label("L2", "Clients/Calloway")];
-        let lines = lines(&labels, false, false, false);
+        let lines = lines(&labels, false, false, Provider::Google);
         let mut folders = Folders::default();
         folders.open(&lines, &Place::List(ListId::Important));
         assert_eq!(folders.cursor, 1, "the inbox views open on Inbox");
@@ -1128,7 +1129,7 @@ mod tests {
 
     #[test]
     fn keys_walk_the_account_folders_and_labels() {
-        let lines = lines(&[label("L1", "Family")], false, false, false);
+        let lines = lines(&[label("L1", "Family")], false, false, Provider::Google);
         let mut folders = Folders::default();
         folders.open(&lines, &Place::List(ListId::Inbox));
         folders.key(Key::UpWithin, &lines);
@@ -1163,7 +1164,7 @@ mod tests {
 
     #[test]
     fn clicks_hint_at_the_keyboard() {
-        let lines = lines(&[label("L1", "Family")], false, false, false);
+        let lines = lines(&[label("L1", "Family")], false, false, Provider::Google);
         let mut folders = Folders::default();
         assert_eq!(
             folders.choose(&lines, 4, true),

@@ -1,7 +1,7 @@
 //! The accounts on this device: signing them in and out, and their tokens.
 //!
-//! Every call names an account by its [`Account::key`]: a Google account's address, or
-//! `microsoft {address}`.
+//! Every call names an account by its [`Account::key`]: a Google account's address,
+//! `microsoft {address}` or `icloud {address}`.
 
 use std::collections::HashMap;
 use std::io;
@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use gmail::Endpoints;
 use gmail::oauth::OAuthClient;
+use jiff::Timestamp;
 use outlook::identity::IdentityClient;
 use url::Url;
 
@@ -19,7 +20,7 @@ use crate::accounts::{
 use crate::config::MissingGoogle;
 use crate::profile_pictures::ProfilePictures;
 use crate::sign_in::{self, Grant, Purpose};
-use crate::tokens::Refresher;
+use crate::tokens::{Access, Refresher};
 use crate::{Account, ClientConfig, Error, SecretStore, Tokens};
 
 /// Exo's signed-in accounts. Cheap to clone, and clones share everything.
@@ -88,6 +89,12 @@ impl Auth {
     #[must_use]
     pub fn microsoft_endpoints(&self) -> &outlook::Endpoints {
         self.0.client.microsoft().endpoints()
+    }
+
+    /// iCloud Mail's servers, which iCloud accounts' clients talk to.
+    #[must_use]
+    pub fn icloud_endpoints(&self) -> &icloud::Endpoints {
+        self.0.client.icloud()
     }
 
     /// The accounts, in the user's order. Signed-out ones (whose [`Tokens`] need a new sign-in)
@@ -233,6 +240,44 @@ impl Auth {
         .await
     }
 
+    /// Signs an iCloud Mail account in with `password`, an app-specific password its user made at
+    /// Apple ([support.apple.com/en-us/102654](https://support.apple.com/en-us/102654)), once
+    /// iCloud takes it. `email` is one of the account's addresses, or its name alone for
+    /// `{name}@icloud.com`. The account is listed as [`Auth::sign_in`] lists a Google one.
+    ///
+    /// # Errors
+    /// [`Error::WrongPassword`] when iCloud refuses the address or the password,
+    /// [`Error::ICloud`] when it can't be reached, and the storage errors.
+    pub async fn sign_in_icloud(&self, email: &str, password: &str) -> Result<Account, Error> {
+        let mut email = normalize_email(email);
+        if !email.contains('@') {
+            email.push_str("@icloud.com");
+        }
+        let password = app_password(password);
+        let client = icloud::Client::new(
+            self.icloud_endpoints().clone(),
+            &email,
+            Arc::new(icloud::StaticPassword(password.clone())),
+        );
+        match client.connect().await {
+            Ok(_) => {}
+            Err(icloud::Error::Unauthorized(reply)) => {
+                log::warn!("iCloud refused a sign-in: {reply}");
+                return Err(Error::WrongPassword);
+            }
+            Err(error) => return Err(error.into()),
+        }
+        self.save(Grant {
+            account: Account {
+                email,
+                provider: Provider::ICloud,
+                ..Account::default()
+            },
+            access: Access::new(password.clone(), Timestamp::now(), u64::MAX),
+            refresh_token: password,
+        })
+    }
+
     /// Signs a Google account in for the calendar of mail account `owner`. It's the same flow as
     /// [`Auth::sign_in`], asking for [`CALENDAR_SCOPES`](crate::CALENDAR_SCOPES) alone. The grant
     /// belongs to `owner` and is kept until [`Auth::forget_calendar`] or until `owner` signs out.
@@ -290,8 +335,8 @@ impl Auth {
     ///
     /// # Errors
     /// [`Error::WrongAccount`] when `login_hint` names an account and the user picked another,
-    /// [`Error::UnknownAccount`] for an `owner` that isn't listed, and the errors of
-    /// [`Auth::sign_in`] or [`Auth::sign_in_microsoft`].
+    /// [`Error::UnknownAccount`] for an `owner` that isn't listed, [`Error::NoCalendars`] for
+    /// iCloud, and the errors of [`Auth::sign_in`] or [`Auth::sign_in_microsoft`].
     pub async fn sign_in_calendar_with(
         &self,
         owner: &str,
@@ -326,6 +371,7 @@ impl Auth {
                 )
                 .await
             }
+            Provider::ICloud => Err(Error::NoCalendars),
         }
     }
 
@@ -462,9 +508,9 @@ impl Auth {
     }
 
     /// `account`'s access tokens: for a Google account's Gmail, Calendar and People clients, or
-    /// a Microsoft account's Graph client. Every call for an account returns the same provider.
-    /// Reads the Keychain the first time, which can block on an access prompt, so call it off
-    /// the UI thread.
+    /// a Microsoft account's Graph client, or an iCloud account's password. Every call for an
+    /// account returns the same provider. Reads the Keychain the first time, which can block on an
+    /// access prompt, so call it off the UI thread.
     ///
     /// # Errors
     /// [`Error::UnknownAccount`], or [`Error::Secrets`] when the Keychain can't be read.
@@ -520,6 +566,7 @@ impl Auth {
                 identity: self.0.identity.clone(),
                 scopes: purpose.scopes(Provider::Microsoft),
             },
+            Provider::ICloud => Refresher::ICloud,
         };
         Tokens::new(
             key,
@@ -606,13 +653,36 @@ fn calendar_key(owner: &str, calendar: &str) -> String {
     format!("{CALENDAR_KEY}{calendar} for {owner}")
 }
 
+/// `text` as Apple writes an app-specific password (`abcd-efgh-ijkl-mnop`) when it has the 16
+/// letters of one, however they're spaced, dashed or capitalized. Anything else is only trimmed.
+fn app_password(text: &str) -> String {
+    let letters: String = text
+        .chars()
+        .filter(char::is_ascii_alphabetic)
+        .map(|letter| letter.to_ascii_lowercase())
+        .collect();
+    if letters.len() != 16
+        || text
+            .chars()
+            .any(|c| c.is_alphanumeric() && !c.is_ascii_alphabetic())
+    {
+        return text.trim().to_owned();
+    }
+    [
+        &letters[..4],
+        &letters[4..8],
+        &letters[8..12],
+        &letters[12..],
+    ]
+    .join("-")
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Barrier;
 
     use super::*;
     use crate::MemorySecrets;
-    use crate::tokens::Access;
 
     fn grant(email: &str, refresh: &str) -> Grant {
         Grant {
@@ -624,6 +694,23 @@ mod tests {
             refresh_token: refresh.into(),
             access: Access::new("ya29.test".into(), jiff::Timestamp::now(), 3600),
         }
+    }
+
+    #[test]
+    fn an_app_password_is_sent_as_apple_writes_it() {
+        for text in [
+            "abcd-efgh-ijkl-mnop",
+            " abcdefghijklmnop\n",
+            "ABCD EFGH IJKL MNOP",
+            "abcd\u{2011}efgh\u{2013}ijkl\u{a0}mnop\u{200b}",
+        ] {
+            assert_eq!(super::app_password(text), "abcd-efgh-ijkl-mnop", "{text:?}");
+        }
+        assert_eq!(super::app_password(" My Pass-1 "), "My Pass-1");
+        assert_eq!(
+            super::app_password("abcdefghijklmnop1"),
+            "abcdefghijklmnop1"
+        );
     }
 
     #[test]

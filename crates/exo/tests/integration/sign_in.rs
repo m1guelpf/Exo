@@ -30,7 +30,7 @@ const CLIENT_ID: &str = "exo-test.apps.googleusercontent.com";
 const CLIENT_SECRET: &str = "GOCSPX-test";
 /// Where "Sign in with Google" is at 1280×800. The column (388px) centers in the 759px below the
 /// tab strip, and the button sits 140px into its card.
-const BUTTON: Pos2 = pos2(640.0, 440.0);
+const BUTTON: Pos2 = pos2(640.0, 408.0);
 /// A 60 fps frame.
 const FRAME: f64 = 1.0 / 60.0;
 

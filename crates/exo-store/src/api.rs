@@ -56,7 +56,7 @@ pub(crate) enum Failure {
 
 impl Failure {
     /// The provider said the resource doesn't exist (404; Gmail's 400 `Invalid id value`,
-    /// Graph's 400 `ErrorInvalidIdMalformed`).
+    /// Graph's 400 `ErrorInvalidIdMalformed`; IMAP's `NONEXISTENT`).
     pub fn is_not_found(&self) -> bool {
         match self {
             Self::Permanent(ProviderError::Gmail(error)) => {
@@ -65,6 +65,9 @@ impl Failure {
             }
             Self::Permanent(ProviderError::Outlook(error)) => {
                 error.is_not_found() || error.code() == Some("ErrorInvalidIdMalformed")
+            }
+            Self::Permanent(ProviderError::ICloud(error)) => {
+                error.code() == Some(crate::provider::icloud::GONE)
             }
             _ => false,
         }

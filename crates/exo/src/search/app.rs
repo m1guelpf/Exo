@@ -75,7 +75,7 @@ impl crate::Mail {
             self.account.unstick();
         }
         let settings = self.account.settings();
-        let outlook = self.account.is_outlook();
+        let provider = self.account.provider();
         let initial = match run {
             Some(query) => format!("{query} "),
             None => initial_query(
@@ -83,12 +83,12 @@ impl crate::Mail {
                 &self.snapshot.labels,
                 settings.splits(),
                 self.filter_search_suffix(),
-                outlook,
+                provider,
             ),
         };
         self.inbox.clear();
         self.search_rows_from = None;
-        let mut search = Search::new(&initial, &self.snapshot.labels, outlook);
+        let mut search = Search::new(&initial, &self.snapshot.labels, provider);
         if run.is_none() {
             search.contact = Some(None);
         }

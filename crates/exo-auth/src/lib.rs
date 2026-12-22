@@ -1,9 +1,11 @@
-//! Google and Microsoft sign-in for Exo, the half without UI.
+//! Google, Microsoft and iCloud sign-in for Exo, the half without UI.
 //!
 //! Exo has no server to keep refresh tokens and hand out access tokens, so it runs each
 //! provider's installed-app flow itself (RFC 8252: PKCE and a loopback redirect, see
 //! [`Auth::sign_in`] and [`Auth::sign_in_microsoft`]), keeps refresh tokens in the macOS Keychain
-//! ([`Keychain`]) and mints access tokens in-process ([`Tokens`]). The list of accounts, in the
+//! ([`Keychain`]) and mints access tokens in-process ([`Tokens`]). Apple has no such flow for mail,
+//! so an iCloud account signs in with an app-specific password ([`Auth::sign_in_icloud`]), kept the
+//! same way. The list of accounts, in the
 //! user's order, lives in `accounts.json` in the app's state folder, and their profile photos
 //! beside it ([`Auth::set_profile_picture`]). An account is its provider and its address
 //! ([`Account::key`]), which every call names it by.
@@ -19,6 +21,10 @@
 //! let account = auth.sign_in_microsoft(None, open_url).await?;
 //! let tokens = auth.tokens(&account.key())?;
 //! let graph = outlook::Client::new(auth.microsoft_endpoints().clone(), tokens);
+//!
+//! let account = auth.sign_in_icloud("ada@icloud.com", "abcd-efgh-ijkl-mnop").await?;
+//! let tokens = std::sync::Arc::new(auth.tokens(&account.key())?);
+//! let mail = icloud::Client::new(auth.icloud_endpoints().clone(), &account.email, tokens);
 //! # Ok(()) }
 //! ```
 

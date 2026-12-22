@@ -275,7 +275,7 @@ fn written_headers(message: &Message, from: Option<&Address>) -> Vec<Header> {
 
 /// Graph's preview of a body as the store keeps snippets: on one line, and HTML-escaped as
 /// Gmail's are, since readers decode them.
-fn snippet(preview: &str) -> String {
+pub(crate) fn snippet(preview: &str) -> String {
     let line = preview.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut escaped = String::with_capacity(line.len());
     for ch in line.chars() {

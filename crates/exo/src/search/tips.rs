@@ -2,6 +2,7 @@
 //! they do.
 
 use egui::{Painter, Rect, pos2};
+use exo_auth::Provider;
 use exo_ui::{Family, Font, TextStyle};
 
 /// The header: 16px/24px.
@@ -49,8 +50,12 @@ const OUTLOOK_TIPS: &[(&str, &str)] = &[
     ("after:2017/06/01", "June 2017 or later"),
 ];
 
-fn tips(outlook: bool) -> &'static [(&'static str, &'static str)] {
-    if outlook { OUTLOOK_TIPS } else { GMAIL_TIPS }
+fn tips(provider: Provider) -> &'static [(&'static str, &'static str)] {
+    if provider.has_folders() {
+        OUTLOOK_TIPS
+    } else {
+        GMAIL_TIPS
+    }
 }
 
 /// The footer: `padding: 22px 2rem 12px` around 28px buttons.
@@ -58,8 +63,8 @@ const FOOTER: f32 = 62.0;
 
 /// Whether Tips overflow `pane` above its footer, which turns on the line over the footer
 /// (set as Tips show and kept while searching).
-pub(crate) fn overflow(pane: Rect, rem: f32, outlook: bool) -> bool {
-    let tips = tips(outlook);
+pub(crate) fn overflow(pane: Rect, rem: f32, provider: Provider) -> bool {
+    let tips = tips(provider);
     let stacked = pane.width() - 4.0 * rem < STACKED_BELOW;
     let tip = if stacked {
         PROMPT.line_height + DESCRIPTION.line_height
@@ -71,7 +76,7 @@ pub(crate) fn overflow(pane: Rect, rem: f32, outlook: bool) -> bool {
 }
 
 /// Paints Tips in `pane` (the right pane inside its border), the list cut off above the footer.
-pub(crate) fn show(painter: &Painter, pane: Rect, rem: f32, outlook: bool) {
+pub(crate) fn show(painter: &Painter, pane: Rect, rem: f32, provider: Provider) {
     let bottom = pane.bottom() - FOOTER;
     let palette = exo_ui::palette(painter.ctx());
     // `padding: 32px 2rem`; the header's 24px line, `padding-bottom: 24px`, then the list's
@@ -94,7 +99,7 @@ pub(crate) fn show(painter: &Painter, pane: Rect, rem: f32, outlook: bool) {
     let painter = painter.with_clip_rect(list.intersect(painter.clip_rect()));
     let stacked = width < STACKED_BELOW;
     let mut top = list.top() + 8.0;
-    for (at, (prompt, description)) in tips(outlook).iter().enumerate() {
+    for (at, (prompt, description)) in tips(provider).iter().enumerate() {
         // `margin-top: 16px`, none for the first.
         if at > 0 {
             top += 16.0;

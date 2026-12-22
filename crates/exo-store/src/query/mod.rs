@@ -14,6 +14,7 @@
 mod eval;
 mod fts;
 mod gmail;
+mod imap;
 mod kql;
 mod parse;
 
@@ -383,6 +384,26 @@ impl SearchQuery {
     /// asked.
     pub(crate) fn may_match(&self, carried: &[&str], labels: &LabelIndex) -> bool {
         kql::may_match(&self.tree, carried, labels)
+    }
+
+    /// The query as IMAP `SEARCH` criteria, which find at least what it does. What they can't ask
+    /// is checked with [`may_match_message`](Self::may_match_message).
+    pub(crate) fn to_imap(&self, labels: &LabelIndex, me: &[String]) -> icloud::Command {
+        imap::search(&self.tree, labels, me)
+    }
+
+    /// Whether `message`, a thread of one message with files `files` that carries `carried` (its
+    /// label keys and lists), may match: all but the words of its text is checked.
+    pub(crate) fn may_match_message(
+        &self,
+        message: &ThreadView,
+        files: &[AttachmentRow],
+        carried: &[&str],
+        labels: &LabelIndex,
+        me: &[String],
+    ) -> bool {
+        let matcher = Matcher::split(message, files, labels, me);
+        imap::may_match(&self.tree, &matcher, carried, labels)
     }
 
     /// The words and subject phrases that show in bold in a result's subject and snippet.

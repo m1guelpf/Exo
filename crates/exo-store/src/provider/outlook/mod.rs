@@ -9,7 +9,7 @@ mod fetch;
 pub(crate) mod graph;
 mod history;
 mod mailbox;
-mod parse;
+pub(crate) mod parse;
 mod rules;
 mod search;
 mod select;

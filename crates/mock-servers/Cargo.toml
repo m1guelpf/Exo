@@ -1,6 +1,6 @@
 [package]
 name = "mock-servers"
-description = "In-memory mock of the Google APIs Exo uses, and of Microsoft Graph serving the same mailbox, path- and wire-compatible with the real ones."
+description = "In-memory mock of the Google APIs Exo uses, and of Microsoft Graph and iCloud Mail serving the same mailbox, path- and wire-compatible with the real ones."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -23,6 +23,7 @@ base64 = { workspace = true }
 clap = { workspace = true, optional = true }
 env_logger = { workspace = true, optional = true }
 gmail = { workspace = true }
+icloud = { workspace = true }
 jiff = { workspace = true }
 log = { workspace = true }
 mail-parser = { workspace = true }

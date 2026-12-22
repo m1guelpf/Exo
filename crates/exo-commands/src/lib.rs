@@ -105,6 +105,7 @@ use feedback::{Feedback, ToastKey};
 use keyboard::{Fire, KeyEvent, Keyboard, Live};
 use keys::Binding;
 use palette::Palette;
+pub use shortcuts::Mailbox;
 use shortcuts::Shortcuts;
 
 /// A registered command's action: the app's, or one the overlays handle themselves.
@@ -251,10 +252,10 @@ impl<A: Clone + 'static> Commands<A> {
         self.shortcuts.set_send_and_done(on);
     }
 
-    /// Says whether the account on screen is an Outlook / Microsoft account, which switches the
-    /// shortcuts sheet's wording and hides Gmail-only rows and sections.
-    pub fn set_outlook(&mut self, outlook: bool) {
-        self.shortcuts.set_outlook(outlook);
+    /// Says whose mail the account on screen has, which switches the shortcuts sheet's wording and
+    /// hides Gmail-only rows and sections.
+    pub fn set_mailbox(&mut self, mailbox: Mailbox) {
+        self.shortcuts.set_mailbox(mailbox);
     }
 
     /// Opens the shortcuts sheet.

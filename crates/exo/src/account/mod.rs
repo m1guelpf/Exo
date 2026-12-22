@@ -92,6 +92,15 @@ pub enum Credentials {
         /// Access tokens for it.
         tokens: Arc<dyn outlook::TokenProvider>,
     },
+    /// An iCloud Mail account.
+    ICloud {
+        /// The account's address.
+        email: String,
+        /// Where iCloud Mail is.
+        endpoints: icloud::Endpoints,
+        /// Its app-specific password.
+        passwords: Arc<dyn icloud::PasswordProvider>,
+    },
 }
 
 impl Credentials {
@@ -113,6 +122,11 @@ impl Credentials {
                 endpoints: auth.microsoft_endpoints().clone(),
                 tokens,
             },
+            exo_auth::Provider::ICloud => Self::ICloud {
+                email,
+                endpoints: auth.icloud_endpoints().clone(),
+                passwords: tokens,
+            },
         }
     }
 
@@ -120,7 +134,9 @@ impl Credentials {
     #[must_use]
     pub fn email(&self) -> &str {
         match self {
-            Self::Gmail { email, .. } | Self::Outlook { email, .. } => email,
+            Self::Gmail { email, .. }
+            | Self::Outlook { email, .. }
+            | Self::ICloud { email, .. } => email,
         }
     }
 
@@ -130,21 +146,18 @@ impl Credentials {
         match self {
             Self::Gmail { .. } => exo_auth::Provider::Google,
             Self::Outlook { .. } => exo_auth::Provider::Microsoft,
+            Self::ICloud { .. } => exo_auth::Provider::ICloud,
         }
     }
 
     /// What names the account's store and caches, as it names its grant: its address for a
     /// Google account, so the files a Google account has always had stay where they are, and one
-    /// that names Microsoft too for a Microsoft account, so two accounts at one address keep apart.
+    /// that names Microsoft or iCloud too for theirs, so two accounts at one address keep apart.
     #[must_use]
     pub fn key(&self) -> String {
-        let provider = match self {
-            Self::Gmail { .. } => exo_auth::Provider::Google,
-            Self::Outlook { .. } => exo_auth::Provider::Microsoft,
-        };
         exo_auth::Account {
             email: self.email().to_owned(),
-            provider,
+            provider: self.provider(),
             ..exo_auth::Account::default()
         }
         .key()
@@ -157,6 +170,7 @@ impl Credentials {
             Self::Outlook { endpoints, .. } => {
                 crate::remote_content::serves_locally(&endpoints.graph)
             }
+            Self::ICloud { endpoints, .. } => endpoints.is_local(),
         }
     }
 
@@ -169,6 +183,15 @@ impl Credentials {
             Self::Outlook {
                 endpoints, tokens, ..
             } => exo_store::Remote::Outlook { endpoints, tokens },
+            Self::ICloud {
+                email,
+                endpoints,
+                passwords,
+            } => exo_store::Remote::ICloud {
+                endpoints,
+                email,
+                passwords,
+            },
         }
     }
 }
@@ -333,7 +356,8 @@ fn calendar_remote(
 ) -> exo_store::CalendarRemote {
     let (provider, email) = exo_auth::Account::parse_key(key);
     match provider {
-        exo_auth::Provider::Google => {
+        // A calendar account is never an iCloud one (`exo_auth::Error::NoCalendars`).
+        exo_auth::Provider::Google | exo_auth::Provider::ICloud => {
             exo_store::CalendarRemote::gmail(email, auth.endpoints().clone(), tokens)
         }
         exo_auth::Provider::Microsoft => {
@@ -511,8 +535,12 @@ impl Account {
         let local_gmail = credentials.is_local();
         let reach = match &credentials {
             Credentials::Gmail { endpoints, .. } => crate::unsubscribe::Reach::of(endpoints),
-            Credentials::Outlook { .. } if local_gmail => crate::unsubscribe::Reach::Loopback,
-            Credentials::Outlook { .. } => crate::unsubscribe::Reach::Public,
+            Credentials::Outlook { .. } | Credentials::ICloud { .. } if local_gmail => {
+                crate::unsubscribe::Reach::Loopback
+            }
+            Credentials::Outlook { .. } | Credentials::ICloud { .. } => {
+                crate::unsubscribe::Reach::Public
+            }
         };
         let store = if local_gmail {
             // Local mock servers don't need multi-second retry backoffs or outage debouncing.
@@ -1173,7 +1201,8 @@ impl Account {
         &self.shared.email
     }
 
-    /// The account's storage/auth key (`email` for Google, `microsoft {email}` for Microsoft).
+    /// The account's storage/auth key (`email` for Google, `microsoft {email}` for Microsoft,
+    /// `icloud {email}` for iCloud).
     pub fn key(&self) -> &str {
         &self.shared.key
     }
@@ -1188,7 +1217,8 @@ impl Account {
         self.shared.provider == exo_auth::Provider::Microsoft
     }
 
-    /// The account's local editable signature for Outlook accounts (or `None` if unset/empty).
+    /// The account's local editable signature for Outlook and iCloud accounts (or `None` if
+    /// unset/empty).
     pub fn local_signature(&self) -> Option<&str> {
         self.settings
             .settings
@@ -1197,9 +1227,9 @@ impl Account {
             .filter(|text| !text.trim().is_empty())
     }
 
-    /// Sets the account's local editable signature (for Outlook accounts), persisting it in account
-    /// settings and sharing the update across every open tab on this account. Empty/whitespace-only
-    /// signatures clear it.
+    /// Sets the account's local editable signature (for Outlook and iCloud accounts), persisting it
+    /// in account settings and sharing the update across every open tab on this account.
+    /// Empty/whitespace-only signatures clear it.
     pub fn set_local_signature(&mut self, signature: Option<String>) {
         let cleaned = signature.filter(|text| !text.trim().is_empty());
         self.update_settings(|settings| settings.local_signature = cleaned);
